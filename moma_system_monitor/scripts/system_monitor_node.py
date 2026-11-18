@@ -119,6 +119,8 @@ class SystemMonitor:
         self.robot_error_service = ""
         self.robot_mode_proxy = None
         self.robot_error_proxy = None
+        self.robot_probe_lock = threading.Lock()
+        self.robot_probe_inflight = False
         self.tf_buffer = tf2_ros.Buffer(cache_time=rospy.Duration(30.0))
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer)
 
@@ -190,9 +192,28 @@ class SystemMonitor:
     def _robot_status_callback(self, message):
         self.robot_runtime.record_status(message, time.monotonic())
 
-    def _probe_robot_controller(self):
+    def _start_robot_probe(self):
         if self.robot_mode_proxy is None or self.robot_error_proxy is None:
             return
+        with self.robot_probe_lock:
+            if self.robot_probe_inflight:
+                return
+            self.robot_probe_inflight = True
+        worker = threading.Thread(
+            target=self._probe_robot_controller,
+            name="robot-controller-probe",
+        )
+        worker.daemon = True
+        worker.start()
+
+    def _probe_robot_controller(self):
+        try:
+            self._probe_robot_controller_once()
+        finally:
+            with self.robot_probe_lock:
+                self.robot_probe_inflight = False
+
+    def _probe_robot_controller_once(self):
 
         now = time.monotonic()
         try:
@@ -218,7 +239,7 @@ class SystemMonitor:
     def _read_graph(self):
         from moma_system_monitor.health import ComponentSnapshot
 
-        self._probe_robot_controller()
+        self._start_robot_probe()
         try:
             publishers, subscribers, services = self.master.getSystemState()
             known_nodes = set()
