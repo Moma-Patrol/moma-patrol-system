@@ -26,6 +26,41 @@ def _status_name(status, names):
     return names.get(status, str(status))
 
 
+def _progress_bar(progress, width=30):
+    progress = max(0.0, min(1.0, float(progress)))
+    filled = int(round(progress * width))
+    return "[{}{}]".format("#" * filled, "-" * (width - filled))
+
+
+def format_startup_screen(health, logs=(), max_logs=10):
+    """Return a bounded-height startup dashboard for terminal refreshes."""
+
+    state = health.startup_state
+    stage_status = _status_name(state.status, STARTUP_STATUS_NAMES)
+    stage_name = state.stage_name or state.stage_id or "unknown"
+    max_logs = max(0, int(max_logs))
+    recent_logs = list(logs)[-max_logs:]
+    lines = [
+        "moma-patrol-system",
+        "=" * 80,
+        "STAGE: {}/{} {} ({})".format(
+            state.stage_index,
+            state.stage_total,
+            stage_name,
+            state.stage_id or "unknown",
+        ),
+        "STATUS: {}".format(stage_status),
+        "PROGRESS: {} {:5.1f}%".format(
+            _progress_bar(state.progress), state.progress * 100.0
+        ),
+        "WAITING: {}".format(state.waiting_for or "none"),
+        "LOGS (latest {}):".format(max_logs),
+        "-" * 80,
+    ]
+    lines.extend(recent_logs or ["waiting for monitor data..."])
+    return lines
+
+
 def _active_component_names(waiting_for):
     names = set()
     for check in (waiting_for or "").split(","):

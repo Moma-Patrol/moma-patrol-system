@@ -6,7 +6,10 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from moma_system_monitor.progress import format_health_progress  # noqa: E402
+from moma_system_monitor.progress import (  # noqa: E402
+    format_health_progress,
+    format_startup_screen,
+)
 
 
 class MonitorProgressTest(unittest.TestCase):
@@ -54,6 +57,32 @@ class MonitorProgressTest(unittest.TestCase):
         self.assertIn("realsense STARTING", output)
         self.assertIn("mvs STARTING", output)
         self.assertNotIn("detector", output)
+
+    def test_startup_screen_has_title_progress_bar_and_only_last_ten_logs(self):
+        health = SimpleNamespace(
+            startup_state=SimpleNamespace(
+                status=2,
+                stage_index=3,
+                stage_total=8,
+                stage_name="定位系统启动",
+                stage_id="localization",
+                progress=0.25,
+                waiting_for="localization_tf:tf:map->body:stale",
+                error="",
+            )
+        )
+        logs = ["log-{}".format(index) for index in range(12)]
+
+        output = format_startup_screen(health, logs, max_logs=10)
+
+        self.assertEqual(output[0], "moma-patrol-system")
+        self.assertIn("STAGE: 3/8 定位系统启动", "\n".join(output))
+        self.assertIn("PROGRESS:", "\n".join(output))
+        self.assertIn("[#######", "\n".join(output))
+        self.assertNotIn("log-0", output)
+        self.assertNotIn("\nlog-1\n", "\n".join(output))
+        self.assertIn("log-2", "\n".join(output))
+        self.assertIn("log-11", "\n".join(output))
 
 
 if __name__ == "__main__":

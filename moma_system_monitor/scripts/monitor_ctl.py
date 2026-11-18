@@ -4,11 +4,12 @@
 import sys
 import threading
 import time
+from collections import deque
 
 import rospy
 
 from moma_system_monitor.srv import BeginStage, GetHealth, WaitUntilReady
-from moma_system_monitor.progress import format_health_progress
+from moma_system_monitor.progress import format_health_progress, format_startup_screen
 
 
 def usage():
@@ -16,7 +17,7 @@ def usage():
 
 
 def wait_with_progress(wait_service, get_health_service, stage_id, timeout):
-    """Wait for readiness while reporting changed health details to stdout."""
+    """Wait for readiness while refreshing one bounded startup dashboard."""
 
     result = {}
 
@@ -32,24 +33,42 @@ def wait_with_progress(wait_service, get_health_service, stage_id, timeout):
 
     last_signature = None
     last_print = 0.0
+    recent_logs = deque(maxlen=10)
+    last_health = None
+
+    def render(health):
+        sys.stdout.write("\033[2J\033[H")
+        sys.stdout.write("\n".join(format_startup_screen(health, recent_logs)))
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+
     while worker.is_alive() and not rospy.is_shutdown():
         try:
             health = get_health_service()
+            last_health = health
             lines = format_health_progress(health)
             signature = tuple(lines)
             now = time.monotonic()
             if signature != last_signature or now - last_print >= 10.0:
-                for line in lines:
-                    print(line, flush=True)
+                recent_logs.extend(lines[1:])
+                render(health)
                 last_signature = signature
                 last_print = now
         except Exception as exc:
-            print("[health] query failed: {}".format(exc), file=sys.stderr, flush=True)
+            recent_logs.append("[health] query failed: {}".format(exc))
+            if last_health is not None:
+                render(last_health)
         worker.join(timeout=2.0)
 
     worker.join()
     if "error" in result:
         raise result["error"]
+    try:
+        health = get_health_service()
+        recent_logs.append("[startup] {}".format(result["response"].message))
+        render(health)
+    except Exception:
+        pass
     return result["response"]
 
 
