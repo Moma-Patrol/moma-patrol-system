@@ -1,111 +1,162 @@
 #!/usr/bin/env bash
 
-set -u
+set -euo pipefail
 
-# This script can be started from any directory.
+# Deterministic startup entrypoint. Every stage is opened only after the
+# previous stage has reported READY through moma_system_monitor.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE="${WORKSPACE:-$(cd -- "${SCRIPT_DIR}/../.." && pwd)}"
 SESSION="${SESSION:-robot}"
 CONDA_SH="${CONDA_SH:-$HOME/miniconda3/etc/profile.d/conda.sh}"
 CONDA_ENV="${CONDA_ENV:-detection}"
 LOG_DIR="${LOG_DIR:-$HOME/diff_driver_log}"
+ROBOT_TYPE="${DOBOT_TYPE:-cr5}"
 
-echo "Script directory: ${SCRIPT_DIR}"
-echo "ROS workspace:    ${WORKSPACE}"
-echo "Current directory: $(pwd)"
+if [[ -n "${WORKSPACE:-}" ]]; then
+  WORKSPACE="$(cd -- "${WORKSPACE}" && pwd)"
+elif [[ -f "${SCRIPT_DIR}/devel/setup.bash" ]]; then
+  WORKSPACE="${SCRIPT_DIR}"
+elif [[ -f "${SCRIPT_DIR}/../devel/setup.bash" ]]; then
+  WORKSPACE="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+else
+  WORKSPACE="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
+fi
 
-HTTP_BRIDGE_SCRIPT="${WORKSPACE}/src/moma-patrol-system/ros_http_bridge/ros_http_bridge/http_bridge_node.py"
-DETECT_SCRIPT="${WORKSPACE}/src/moma-patrol-system/detect/detect/detect.py"
-PATROL_SCRIPT="${WORKSPACE}/src/moma-patrol-system/patrol/patrol/patrol.py"
-
-for script in "${HTTP_BRIDGE_SCRIPT}" "${DETECT_SCRIPT}" "${PATROL_SCRIPT}"; do
-  if [[ ! -f "${script}" ]]; then
-    echo "Python script not found: ${script}"
-    exit 1
-  fi
-  chmod +x "${script}"
-  echo "Executable permission granted: ${script}"
-done
-
-if [[ ! -f "${WORKSPACE}/devel/setup.bash" ]]; then
-  echo "ROS workspace is not built: ${WORKSPACE}/devel/setup.bash"
-  echo "Build it first with: catkin_make --cmake-args -DROS_EDITION=ROS1"
+if [[ -d "${WORKSPACE}/src/moma-patrol-system/moma_system_monitor" ]]; then
+  PROJECT_DIR="${WORKSPACE}/src/moma-patrol-system"
+elif [[ -d "${WORKSPACE}/moma_system_monitor" ]]; then
+  PROJECT_DIR="${WORKSPACE}"
+else
+  echo "Cannot locate moma-patrol-system under workspace: ${WORKSPACE}" >&2
   exit 1
 fi
 
+# Keep vendor SDK libraries process-local. In particular, MVS ships a libusb
+# that conflicts with librealsense when it leaks into the RealSense nodelet.
+ROS_SETUP="unset LD_LIBRARY_PATH LD_PRELOAD && source '${WORKSPACE}/devel/setup.bash'"
+MVS_SETUP="${ROS_SETUP} && export LD_PRELOAD= && export LD_LIBRARY_PATH='${WORKSPACE}/devel/lib:/opt/ros/noetic/lib:/opt/ros/noetic/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/MVS/lib/64:/opt/MVS/lib/32:/usr/local/cuda/lib64'"
+MONITOR_CTL="${WORKSPACE}/devel/lib/moma_system_monitor/monitor_ctl.py"
+
+HTTP_BRIDGE_SCRIPT="${PROJECT_DIR}/ros_http_bridge/ros_http_bridge/http_bridge_node.py"
+DETECT_SCRIPT="${PROJECT_DIR}/detect/detect/detect.py"
+PATROL_SCRIPT="${PROJECT_DIR}/patrol/patrol/patrol.py"
+MVS_CONFIG="${PROJECT_DIR}/3rd/mvs_ros_pkg/config/left_camera_trigger.yaml"
+
+echo "Script directory: ${SCRIPT_DIR}"
+echo "ROS workspace:    ${WORKSPACE}"
+echo "Project directory: ${PROJECT_DIR}"
+
+for script in "${HTTP_BRIDGE_SCRIPT}" "${DETECT_SCRIPT}" "${PATROL_SCRIPT}"; do
+  if [[ ! -f "${script}" ]]; then
+    echo "Python script not found: ${script}" >&2
+    exit 1
+  fi
+  chmod +x "${script}"
+done
+
+for required_file in "${WORKSPACE}/devel/setup.bash" "${MONITOR_CTL}" "${MVS_CONFIG}"; do
+  if [[ ! -f "${required_file}" ]]; then
+    echo "Required file not found: ${required_file}" >&2
+    exit 1
+  fi
+done
+
 if tmux has-session -t "${SESSION}" 2>/dev/null; then
-  echo "tmux session '${SESSION}' already exists."
-  echo "Attach with: tmux attach -t ${SESSION}"
-  exit 0
+  echo "Stopping existing tmux session '${SESSION}'."
+  tmux kill-session -t "${SESSION}"
 fi
 
 mkdir -p "${LOG_DIR}"
 
-ROS_SETUP="source '${WORKSPACE}/devel/setup.bash'"
-CONDA_SETUP="source '${CONDA_SH}' && conda activate '${CONDA_ENV}'"
+monitor_begin_stage() {
+  local stage_id="$1"
+  echo "[startup] begin stage: ${stage_id}"
+  timeout --foreground 30s bash -lc \
+    "${ROS_SETUP} && python3 '${MONITOR_CTL}' begin '${stage_id}'"
+}
 
-tmux new-session -d -s "${SESSION}" -n sensors
+monitor_wait_stage() {
+  local stage_id="$1"
+  local timeout_sec="$2"
+  local control_timeout=$((timeout_sec + 15))
+  echo "[startup] wait stage: ${stage_id} (timeout ${timeout_sec}s)"
+  timeout --foreground "${control_timeout}s" bash -lc \
+    "${ROS_SETUP} && python3 '${MONITOR_CTL}' wait '${stage_id}' '${timeout_sec}'"
+}
 
-# Window 0: sensors and robot driver
-tmux send-keys -t "${SESSION}:0.0" \
+monitor_wait_ready() {
+  echo "[startup] wait monitor service"
+  timeout --foreground 30s bash -lc \
+    "${ROS_SETUP} && python3 -c \"import rospy; rospy.init_node('moma_startup_wait', anonymous=True, disable_signals=True); rospy.wait_for_service('/moma_system/get_health', timeout=25.0)\""
+}
+
+tmux new-session -d -s "${SESSION}" -n monitor
+tmux send-keys -t "${SESSION}:monitor.0" \
+  "${ROS_SETUP} && roslaunch moma_system_monitor monitor.launch" C-m
+monitor_wait_ready
+tmux split-window -h -t "${SESSION}:monitor.0"
+tmux send-keys -t "${SESSION}:monitor.1" \
+  "${ROS_SETUP} && python3 '${PROJECT_DIR}/moma_system_monitor/scripts/console_monitor.py'" C-m
+tmux select-layout -t "${SESSION}:monitor" tiled
+
+monitor_begin_stage environment
+monitor_wait_stage environment 30
+
+monitor_begin_stage sensors
+tmux new-window -t "${SESSION}" -n sensors
+tmux send-keys -t "${SESSION}:sensors.0" \
   "${ROS_SETUP} && roslaunch realsense2_camera rs_camera.launch" C-m
-
-sleep 4
-tmux split-window -h -t "${SESSION}:0"
-sleep 2
-tmux send-keys -t "${SESSION}:0.1" \
+tmux split-window -h -t "${SESSION}:sensors.0"
+tmux send-keys -t "${SESSION}:sensors.1" \
   "${ROS_SETUP} && roslaunch livox_ros_driver2 msg_MID360.launch" C-m
+tmux split-window -v -t "${SESSION}:sensors.1"
+tmux send-keys -t "${SESSION}:sensors.2" \
+  "${MVS_SETUP} && rosrun mvs_ros_pkg grabImgWithTrigger '${MVS_CONFIG}'" C-m
+tmux select-layout -t "${SESSION}:sensors" tiled
+monitor_wait_stage sensors 90
 
-sleep 4
-tmux split-window -v -t "${SESSION}:0.1"
-sleep 2
-tmux send-keys -t "${SESSION}:0.2" \
-  "${ROS_SETUP} && LOG='${LOG_DIR}/diff_driver_\$(date +%Y%m%d_%H%M%S).log' && unbuffer roslaunch robot_driver diff_driver.launch --screen 2>&1 | tee /dev/tty | while IFS= read -r line; do clean_line=\$(echo \"\$line\" | perl -pe 's/\\x1B\\[[0-9;]*m//g'); printf '%s %s\\n' \"\$(date '+%F %T')\" \"\$clean_line\"; done > \"\$LOG\"" C-m
+monitor_begin_stage localization
+tmux new-window -t "${SESSION}" -n localization
+tmux send-keys -t "${SESSION}:localization.0" \
+  "${MVS_SETUP} && roslaunch lm_bringup moma_localize.launch" C-m
+tmux select-layout -t "${SESSION}:localization" tiled
+monitor_wait_stage localization 120
 
-tmux select-layout -t "${SESSION}:0" tiled
+monitor_begin_stage base_driver
+BASE_DRIVER_LOG="${LOG_DIR}/diff_driver_$(date +%Y%m%d_%H%M%S).log"
+tmux new-window -t "${SESSION}" -n base_driver
+tmux send-keys -t "${SESSION}:base_driver.0" \
+  "${ROS_SETUP} && roslaunch robot_driver diff_driver.launch --screen 2>&1 | tee '${BASE_DRIVER_LOG}'" C-m
+monitor_wait_stage base_driver 60
 
-# Window 1: localization, navigation, and robot bringup
-tmux new-window -t "${SESSION}" -n test_ws
-tmux send-keys -t "${SESSION}:1.0" \
-  "${ROS_SETUP} && export LD_LIBRARY_PATH='${WORKSPACE}/devel/lib:/opt/ros/noetic/lib:/opt/ros/noetic/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/MVS/lib/64:/opt/MVS/lib/32:/usr/local/cuda/lib64' && roslaunch lm_bringup moma_localize.launch" C-m
-
-sleep 0.5
-tmux split-window -h -t "${SESSION}:1"
-sleep 0.5
-tmux send-keys -t "${SESSION}:1.1" \
+monitor_begin_stage navigation_robot
+tmux new-window -t "${SESSION}" -n navigation
+tmux send-keys -t "${SESSION}:navigation.0" \
   "${ROS_SETUP} && roslaunch moma_nav sentry_movebase.launch" C-m
+tmux split-window -h -t "${SESSION}:navigation.0"
+tmux send-keys -t "${SESSION}:navigation.1" \
+  "${ROS_SETUP} && export DOBOT_TYPE='${ROBOT_TYPE}' && roslaunch dobot_v4_bringup bringup_v4.launch" C-m
+tmux select-layout -t "${SESSION}:navigation" tiled
+monitor_wait_stage navigation_robot 90
 
-sleep 3
-tmux split-window -v -t "${SESSION}:1.1"
-sleep 0.5
-tmux send-keys -t "${SESSION}:1.2" \
-  "${ROS_SETUP} && roslaunch dobot_v4_bringup bringup_v4.launch" C-m
+monitor_begin_stage application
+tmux new-window -t "${SESSION}" -n application
+tmux send-keys -t "${SESSION}:application.0" \
+  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && rosrun ros_http_bridge http_bridge_node.py" C-m
+tmux split-window -h -t "${SESSION}:application.0"
+tmux send-keys -t "${SESSION}:application.1" \
+  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && rosrun detect detect.py" C-m
+tmux select-layout -t "${SESSION}:application" tiled
+monitor_wait_stage application 90
 
-tmux select-layout -t "${SESSION}:1" tiled
+monitor_begin_stage patrol
+tmux new-window -t "${SESSION}" -n patrol
+tmux send-keys -t "${SESSION}:patrol.0" \
+  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && roslaunch patrol patrol.launch" C-m
+monitor_wait_stage patrol 60
 
-# Window 2: application nodes
-tmux new-window -t "${SESSION}" -n moma_ws
-tmux split-window -h -t "${SESSION}:2"
-tmux split-window -v -t "${SESSION}:2.0"
+monitor_begin_stage complete
+monitor_wait_stage complete 5
 
-tmux send-keys -t "${SESSION}:2.0" \
-  "${ROS_SETUP} && ${CONDA_SETUP} && cd '${WORKSPACE}' && rosrun ros_http_bridge http_bridge_node.py" C-m
-
-sleep 0.5
-tmux send-keys -t "${SESSION}:2.1" \
-  "${ROS_SETUP} && ${CONDA_SETUP} && cd '${WORKSPACE}' && rosrun detect detect.py" C-m
-
-sleep 0.5
-tmux send-keys -t "${SESSION}:2.2" \
-  "${ROS_SETUP} && ${CONDA_SETUP} && cd '${WORKSPACE}' && roslaunch patrol patrol.launch" C-m
-
-tmux select-layout -t "${SESSION}:2" tiled
-
-# Window 3: industrial camera
-tmux new-window -t "${SESSION}" -n camera
-tmux send-keys -t "${SESSION}:3.0" \
-  "${ROS_SETUP} && rosrun mvs camera_stream" C-m
-
-tmux select-window -t "${SESSION}:0"
-echo "Started tmux session '${SESSION}'."
+tmux select-window -t "${SESSION}:monitor"
+echo "Startup sequence completed."
 echo "Attach with: tmux attach -t ${SESSION}"

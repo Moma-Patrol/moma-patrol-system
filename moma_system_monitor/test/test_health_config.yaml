@@ -1,0 +1,13 @@
+monitor_hz: 5.0
+stages:
+  - id: fake
+    name: Fake component
+    timeout_sec: 5.0
+    components: [fake_component]
+components:
+  fake_component:
+    critical: true
+    nodes: [/fake_component]
+    topics:
+      - {name: /fake/heartbeat, type: std_msgs/String, max_age_sec: 1.0, min_rate_hz: 0.5}
+    services: [/fake/ready]

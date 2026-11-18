@@ -1,0 +1,9 @@
+<launch>
+  <arg name="config" default="$(find moma_system_monitor)/config/health.yaml"/>
+  <node pkg="moma_system_monitor"
+        type="system_monitor_node.py"
+        name="moma_system_monitor"
+        output="screen">
+    <param name="config" value="$(arg config)"/>
+  </node>
+</launch>
