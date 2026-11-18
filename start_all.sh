@@ -58,9 +58,8 @@ for required_file in "${WORKSPACE}/devel/setup.bash" "${MONITOR_CTL}" "${MVS_CON
 done
 
 if tmux has-session -t "${SESSION}" 2>/dev/null; then
-  echo "tmux session '${SESSION}' already exists."
-  echo "Attach with: tmux attach -t ${SESSION}"
-  exit 0
+  echo "Stopping existing tmux session '${SESSION}'."
+  tmux kill-session -t "${SESSION}"
 fi
 
 mkdir -p "${LOG_DIR}"
