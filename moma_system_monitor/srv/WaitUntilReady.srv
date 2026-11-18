@@ -1,0 +1,6 @@
+string stage_id
+float64 timeout_sec
+---
+bool ready
+string message
+string[] failed_checks

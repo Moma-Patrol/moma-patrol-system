@@ -1,0 +1,116 @@
+"""ROS-independent component health evaluation."""
+
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, Set, Tuple
+
+
+@dataclass(frozen=True)
+class TopicSnapshot:
+    last_time: float = 0.0
+    rate_hz: float = 0.0
+
+
+@dataclass
+class ComponentSnapshot:
+    nodes: Set[str] = field(default_factory=set)
+    topics: Dict[str, TopicSnapshot] = field(default_factory=dict)
+    services: Set[str] = field(default_factory=set)
+    actions: Set[str] = field(default_factory=set)
+    tfs: Set[Tuple[str, str]] = field(default_factory=set)
+
+
+@dataclass
+class HealthResult:
+    name: str
+    status: str
+    critical: bool
+    detail: str = ""
+    failed_checks: list = field(default_factory=list)
+    last_update: float = 0.0
+    message_age: float = 0.0
+    observed_rate: float = 0.0
+
+
+class HealthEvaluator:
+    """Evaluate configured component requirements against a graph snapshot."""
+
+    def __init__(self, config):
+        self.config = config or {}
+
+    def evaluate(self, name, snapshot, now):
+        definition = self.config.get(name, {})
+        critical = bool(definition.get("critical", True))
+        failures = []
+        observations = []
+
+        required_nodes = set(definition.get("nodes", []))
+        if required_nodes:
+            if definition.get("any_node", False):
+                if not required_nodes.intersection(snapshot.nodes):
+                    failures.append("node:any:missing")
+            else:
+                for node in sorted(required_nodes - snapshot.nodes):
+                    failures.append("node:{}:missing".format(node))
+
+        for topic in definition.get("topics", []):
+            topic_name = topic["name"]
+            observation = snapshot.topics.get(topic_name)
+            if observation is None or observation.last_time <= 0.0:
+                failures.append("topic:{}:no_data".format(topic_name))
+                continue
+
+            age = max(0.0, float(now) - float(observation.last_time))
+            observations.append((age, float(observation.rate_hz)))
+            max_age = float(topic.get("max_age_sec", 0.0))
+            min_rate = float(topic.get("min_rate_hz", 0.0))
+            if max_age > 0.0 and age > max_age:
+                failures.append("topic:{}:stale".format(topic_name))
+            if min_rate > 0.0 and observation.rate_hz < min_rate:
+                failures.append("topic:{}:rate".format(topic_name))
+
+        for service in definition.get("services", []):
+            if service not in snapshot.services:
+                failures.append("service:{}:missing".format(service))
+
+        for action in definition.get("actions", []):
+            if action not in snapshot.actions:
+                failures.append("action:{}:missing".format(action))
+
+        for tf in definition.get("tf", []):
+            pair = (tf["parent"], tf["child"])
+            if pair not in snapshot.tfs:
+                failures.append("tf:{}->{}:missing".format(*pair))
+
+        if not failures:
+            status = "HEALTHY"
+        elif any(check.endswith(":stale") for check in failures):
+            status = "STALE"
+        elif not critical:
+            status = "DEGRADED"
+        elif not snapshot.nodes and required_nodes:
+            status = "STARTING"
+        elif any(":no_data" in check for check in failures):
+            status = "STARTING"
+        else:
+            status = "FAILED"
+
+        age = min((item[0] for item in observations), default=0.0)
+        rate = min((item[1] for item in observations), default=0.0)
+        detail = "healthy" if not failures else "; ".join(failures)
+        return HealthResult(
+            name=name,
+            status=status,
+            critical=critical,
+            detail=detail,
+            failed_checks=failures,
+            last_update=float(now) if observations else 0.0,
+            message_age=age,
+            observed_rate=rate,
+        )
+
+
+def merge_failed_checks(results: Iterable[HealthResult]):
+    checks = []
+    for result in results:
+        checks.extend("{}:{}".format(result.name, check) for check in result.failed_checks)
+    return checks

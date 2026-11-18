@@ -1,0 +1,91 @@
+monitor_hz: 2.0
+
+stages:
+  - id: environment
+    name: 环境检查
+    timeout_sec: 30.0
+    components: [ros_master]
+  - id: sensors
+    name: 传感器启动
+    timeout_sec: 90.0
+    components: [realsense, livox, mvs]
+  - id: localization
+    name: 定位系统启动
+    timeout_sec: 120.0
+    components: [fast_lio, global_localization, localization_tf]
+  - id: navigation_robot
+    name: 导航与机械臂启动
+    timeout_sec: 90.0
+    components: [navigation, robot]
+  - id: application
+    name: 应用节点启动
+    timeout_sec: 90.0
+    components: [http_bridge, detector, patrol_dependencies]
+  - id: complete
+    name: 系统就绪
+    timeout_sec: 5.0
+    components: []
+
+components:
+  ros_master:
+    critical: true
+    nodes: []
+  realsense:
+    critical: true
+    nodes: [/camera/realsense2_camera_manager]
+    topics:
+      - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1}
+  livox:
+    critical: true
+    nodes: [/livox_lidar_publisher2]
+    topics:
+      - {name: /livox/lidar, type: sensor_msgs/PointCloud2, max_age_sec: 3.0, min_rate_hz: 0.1}
+  mvs:
+    critical: true
+    nodes: [/mvs_trigger, /mvs_camera_trigger]
+    any_node: true
+    topics:
+      - {name: /left_camera/image, type: sensor_msgs/Image, max_age_sec: 5.0, min_rate_hz: 0.1}
+  fast_lio:
+    critical: true
+    nodes: [/laserMapping]
+    topics:
+      - {name: /Odometry, type: nav_msgs/Odometry, max_age_sec: 3.0, min_rate_hz: 0.1}
+      - {name: /cloud_registered, type: sensor_msgs/PointCloud2, max_age_sec: 5.0, min_rate_hz: 0.1}
+  global_localization:
+    critical: true
+    nodes: [/global_localization, /transform_fusion, /publish_initial_pose]
+    topics:
+      - {name: /map_to_odom, type: nav_msgs/Odometry, max_age_sec: 5.0, min_rate_hz: 0.05}
+  localization_tf:
+    critical: true
+    tf:
+      - {parent: map, child: odom}
+  navigation:
+    critical: true
+    nodes: [/move_base, /project_body_to_map_2d]
+    topics:
+      - {name: /move_base/status, type: actionlib_msgs/GoalStatusArray, max_age_sec: 10.0, min_rate_hz: 0.01}
+  robot:
+    critical: true
+    nodes: [/CRRobot, /cr5_robot]
+    any_node: true
+    services:
+      - /dobot_v4_bringup/cr5/srv/EnableRobot
+      - /dobot_v4_bringup/cr5/srv/ServoJ
+  http_bridge:
+    critical: true
+    nodes: [/http_ros_flask_node, /http_ros_worker_node]
+    services:
+      - /robot/report/data
+      - /robot/complete
+  detector:
+    critical: true
+    nodes: [/detect_node]
+    services:
+      - /detectPic
+  patrol_dependencies:
+    critical: true
+    nodes: [/patrol_node]
+    services:
+      - /robot/start
