@@ -38,6 +38,15 @@ class StartAllLibraryIsolationTest(unittest.TestCase):
         self.assertIn('"${MVS_SETUP} && rosrun mvs_ros_pkg', self.script)
         self.assertIn('"${MVS_SETUP} && roslaunch lm_bringup', self.script)
 
+    def test_console_starts_only_after_monitor_service_is_ready(self):
+        wait_marker = 'rosservice wait /moma_system/get_health'
+        console_marker = "console_monitor.py'"
+        split_marker = 'tmux split-window -h -t "${SESSION}:monitor.0"'
+
+        self.assertIn(wait_marker, self.script)
+        self.assertLess(self.script.index(wait_marker), self.script.index(console_marker))
+        self.assertLess(self.script.index(wait_marker), self.script.index(split_marker))
+
 
 if __name__ == "__main__":
     unittest.main()

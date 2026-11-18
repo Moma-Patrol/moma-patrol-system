@@ -83,9 +83,16 @@ monitor_wait_stage() {
     "${ROS_SETUP} && python3 '${MONITOR_CTL}' wait '${stage_id}' '${timeout_sec}'"
 }
 
+monitor_wait_ready() {
+  echo "[startup] wait monitor service"
+  timeout --foreground 30s bash -lc \
+    "${ROS_SETUP} && rosservice wait /moma_system/get_health"
+}
+
 tmux new-session -d -s "${SESSION}" -n monitor
 tmux send-keys -t "${SESSION}:monitor.0" \
   "${ROS_SETUP} && roslaunch moma_system_monitor monitor.launch" C-m
+monitor_wait_ready
 tmux split-window -h -t "${SESSION}:monitor.0"
 tmux send-keys -t "${SESSION}:monitor.1" \
   "${ROS_SETUP} && python3 '${PROJECT_DIR}/moma_system_monitor/scripts/console_monitor.py'" C-m
