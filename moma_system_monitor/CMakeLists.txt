@@ -62,6 +62,7 @@ install(DIRECTORY config launch
 )
 
 if(CATKIN_ENABLE_TESTING)
+  find_package(rostest REQUIRED)
   catkin_add_nosetests(test/test_console_view.py)
   catkin_add_nosetests(test/test_health.py)
   catkin_add_nosetests(test/test_health_config.py)
