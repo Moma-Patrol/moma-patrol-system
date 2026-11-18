@@ -9,7 +9,11 @@ from collections import deque
 import rospy
 
 from moma_system_monitor.srv import BeginStage, GetHealth, WaitUntilReady
-from moma_system_monitor.progress import format_health_progress, format_startup_screen
+from moma_system_monitor.progress import (
+    format_health_progress,
+    format_startup_screen,
+    terminal_colors_enabled,
+)
 
 
 def usage():
@@ -35,10 +39,15 @@ def wait_with_progress(wait_service, get_health_service, stage_id, timeout):
     last_print = 0.0
     recent_logs = deque(maxlen=10)
     last_health = None
+    use_color = terminal_colors_enabled(sys.stdout)
 
     def render(health):
         sys.stdout.write("\033[2J\033[H")
-        sys.stdout.write("\n".join(format_startup_screen(health, recent_logs)))
+        sys.stdout.write(
+            "\n".join(
+                format_startup_screen(health, recent_logs, use_color=use_color)
+            )
+        )
         sys.stdout.write("\n")
         sys.stdout.flush()
 
@@ -46,7 +55,7 @@ def wait_with_progress(wait_service, get_health_service, stage_id, timeout):
         try:
             health = get_health_service()
             last_health = health
-            lines = format_health_progress(health)
+            lines = format_health_progress(health, use_color=use_color)
             signature = tuple(lines)
             now = time.monotonic()
             if signature != last_signature or now - last_print >= 10.0:
