@@ -10,8 +10,7 @@
 
 ```bash
 # 克隆主仓库，并同时初始化所有 Git 子模块
-git clone --recurse-submodules \
-  git@github.com:Moma-Patrol/moma-patrol-system.git
+git clone --recurse-submodules git@github.com:Moma-Patrol/moma-patrol-system.git
 
 # 进入 ROS 工作空间源码目录
 cd moma-patrol-system
@@ -23,17 +22,10 @@ source /opt/ros/noetic/setup.bash
 rosdep update
 
 # 安装工作区依赖
-rosdep install \
-  --from-paths src \
-  --ignore-src \
-  --rosdistro noetic \
-  -r -y
+rosdep install --from-paths src --ignore-src --rosdistro noetic -r -y
 
 # 使用全部 CPU 并行编译，并指定 ROS 1
-catkin_make \
-  -j$(nproc) \
-  -l$(nproc) \
-  --cmake-args -DROS_EDITION=ROS1
+catkin_make -j$(nproc) -l$(nproc) --cmake-args -DROS_EDITION=ROS1
 
 # 加载当前工作空间环境
 source devel/setup.bash
