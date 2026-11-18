@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from moma_system_monitor.progress import (  # noqa: E402
     format_health_progress,
     format_startup_screen,
+    screen_refresh,
     terminal_colors_enabled,
 )
 
@@ -132,6 +133,31 @@ class MonitorProgressTest(unittest.TestCase):
         self.assertTrue(terminal_colors_enabled(tty_stream, {}))
         self.assertFalse(terminal_colors_enabled(plain_stream, {}))
         self.assertFalse(terminal_colors_enabled(tty_stream, {"NO_COLOR": "1"}))
+
+    def test_plain_terminal_does_not_receive_screen_control_sequences(self):
+        self.assertEqual(screen_refresh(False), "")
+        self.assertIn("\033[2J\033[H", screen_refresh(True))
+
+    def test_startup_screen_keeps_log_entries_single_line_and_bounded(self):
+        health = SimpleNamespace(
+            startup_state=SimpleNamespace(
+                status=2,
+                stage_index=3,
+                stage_total=8,
+                stage_name="定位系统启动",
+                stage_id="localization",
+                progress=0.5,
+                waiting_for="wait:" + "x" * 200,
+                error="",
+            )
+        )
+        logs = ["first\nsecond", "x" * 200]
+
+        output = format_startup_screen(health, logs, use_color=False)
+
+        self.assertTrue(all("\n" not in line and "\r" not in line for line in output))
+        self.assertTrue(all(len(line) <= 80 for line in output))
+        self.assertIn("first second", output)
 
 
 if __name__ == "__main__":

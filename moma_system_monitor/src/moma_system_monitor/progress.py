@@ -1,6 +1,7 @@
 """Human-readable progress lines for the startup command-line monitor."""
 
 import os
+import re
 import sys
 
 
@@ -34,6 +35,7 @@ ANSI = {
     "red": "\033[31m",
     "dim": "\033[2m",
 }
+ANSI_SEQUENCE = re.compile(r"\033\[[0-?]*[ -/]*[@-~]")
 
 
 def terminal_colors_enabled(stream=None, environment=None):
@@ -45,6 +47,12 @@ def terminal_colors_enabled(stream=None, environment=None):
     return bool(is_tty) and "NO_COLOR" not in environment
 
 
+def screen_refresh(use_color):
+    """Return the ANSI refresh sequence only when terminal control is enabled."""
+
+    return "\033[2J\033[H" if use_color else ""
+
+
 def _status_name(status, names):
     return names.get(status, str(status))
 
@@ -53,6 +61,19 @@ def _color(text, color, enabled):
     if not enabled:
         return text
     return "{}{}{}".format(ANSI[color], text, ANSI["reset"])
+
+
+def _single_line(text, width):
+    """Strip controls and fit text into one bounded terminal line."""
+
+    text = ANSI_SEQUENCE.sub("", str(text))
+    text = " ".join(text.replace("\r", " ").replace("\n", " ").split())
+    width = max(0, int(width))
+    if len(text) <= width:
+        return text
+    if width <= 1:
+        return text[:width]
+    return text[: width - 1] + "…"
 
 
 def _status_color(status_name):
@@ -86,7 +107,10 @@ def format_startup_screen(health, logs=(), max_logs=10, use_color=False):
         stage_status, _status_color(stage_status), use_color
     )
     max_logs = max(0, int(max_logs))
-    recent_logs = list(logs)[-max_logs:]
+    recent_logs = [
+        _single_line(log, 78) for log in list(logs)[-max_logs:]
+    ]
+    waiting_for = _single_line(state.waiting_for or "none", 70)
     lines = [
         _color("moma-patrol-system", "bold", use_color),
         "=" * 80,
@@ -102,7 +126,7 @@ def format_startup_screen(health, logs=(), max_logs=10, use_color=False):
             state.progress * 100.0,
         ),
         "WAITING: {}".format(
-            _color(state.waiting_for or "none", "yellow", use_color)
+            _color(waiting_for, "yellow", use_color)
         ),
         "LOGS (latest {}):".format(max_logs),
         "-" * 80,
