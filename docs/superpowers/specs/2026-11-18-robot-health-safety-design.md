@@ -17,7 +17,7 @@
 
 - 监控器不发送 `ServoJ`、`EnableRobot`、`DisableRobot`、`ClearError` 或任何会改变机械臂状态的指令。
 - 不通过“零位移 ServoJ”做主动探测。
-- 不把 ROS 服务注册成功当作机械臂控制器正常。
+- 不把可写或运动服务（例如 `EnableRobot`、`ServoJ`）注册成功当作机械臂控制器正常。
 - 不在本次修改中伪造或推断 ServoJ 的运动完成结果；运动执行结果由实际业务调用方负责处理。
 
 ## 判定规则
@@ -42,7 +42,7 @@
 - `/dobot_v4_bringup/srv/RobotMode`：返回 `mode` 和 `res`，实际模式在 `res`。
 - `/dobot_v4_bringup/srv/GetErrorID`：返回 `error_id[]` 和 `res`。
 
-监控器将机械臂检查作为一个专用健康检查接入现有组件健康框架，保留现有通用节点、Topic、Service 检查，同时增加上述语义状态检查。
+监控器将机械臂检查作为一个专用健康检查接入现有组件健康框架，保留节点检查和只读 `RobotMode`/`GetErrorID` 服务检查，同时增加上述语义状态检查。
 
 ## 方案选择
 

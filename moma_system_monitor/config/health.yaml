@@ -84,8 +84,6 @@ components:
     nodes: [/CRRobot, /cr5_robot, /cr10_robot]
     any_node: true
     services:
-      - /dobot_v4_bringup/srv/EnableRobot
-      - /dobot_v4_bringup/srv/ServoJ
       - /dobot_v4_bringup/srv/RobotMode
       - /dobot_v4_bringup/srv/GetErrorID
     robot_status:

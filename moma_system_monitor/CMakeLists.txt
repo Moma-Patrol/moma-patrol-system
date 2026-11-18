@@ -60,3 +60,14 @@ catkin_install_python(PROGRAMS
 install(DIRECTORY config launch
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
+
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_nosetests(test/test_console_view.py)
+  catkin_add_nosetests(test/test_health.py)
+  catkin_add_nosetests(test/test_health_config.py)
+  catkin_add_nosetests(test/test_monitor_core.py)
+  catkin_add_nosetests(test/test_monitor_progress.py)
+  catkin_add_nosetests(test/test_start_all_library_isolation.py)
+  catkin_add_nosetests(test/test_startup.py)
+  add_rostest(test/test_monitor_rostest.test)
+endif()
