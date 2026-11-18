@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+import unittest
+from pathlib import Path
+
+
+START_ALL = Path(__file__).resolve().parents[2] / "start_all.sh"
+
+
+class StartAllLibraryIsolationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.script = START_ALL.read_text()
+
+    def test_common_ros_setup_clears_inherited_library_environment(self):
+        self.assertIn(
+            'ROS_SETUP="unset LD_LIBRARY_PATH LD_PRELOAD && source',
+            self.script,
+        )
+
+    def test_mvs_setup_is_explicitly_scoped(self):
+        self.assertIn(
+            'MVS_SETUP="${ROS_SETUP} && export LD_PRELOAD= && export LD_LIBRARY_PATH=',
+            self.script,
+        )
+        self.assertIn('MVS_SETUP}', self.script)
+
+    def test_realsense_and_livox_use_common_ros_setup(self):
+        self.assertIn(
+            '"${ROS_SETUP} && roslaunch realsense2_camera rs_camera.launch"',
+            self.script,
+        )
+        self.assertIn(
+            '"${ROS_SETUP} && roslaunch livox_ros_driver2 msg_MID360.launch"',
+            self.script,
+        )
+
+    def test_mvs_and_localization_use_mvs_setup(self):
+        self.assertIn('"${MVS_SETUP} && rosrun mvs_ros_pkg', self.script)
+        self.assertIn('"${MVS_SETUP} && roslaunch lm_bringup', self.script)
+
+
+if __name__ == "__main__":
+    unittest.main()

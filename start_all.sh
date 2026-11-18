@@ -30,7 +30,10 @@ else
   exit 1
 fi
 
-ROS_SETUP="source '${WORKSPACE}/devel/setup.bash'"
+# Keep vendor SDK libraries process-local. In particular, MVS ships a libusb
+# that conflicts with librealsense when it leaks into the RealSense nodelet.
+ROS_SETUP="unset LD_LIBRARY_PATH LD_PRELOAD && source '${WORKSPACE}/devel/setup.bash'"
+MVS_SETUP="${ROS_SETUP} && export LD_PRELOAD= && export LD_LIBRARY_PATH='${WORKSPACE}/devel/lib:/opt/ros/noetic/lib:/opt/ros/noetic/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/MVS/lib/64:/opt/MVS/lib/32:/usr/local/cuda/lib64'"
 MONITOR_CTL="${WORKSPACE}/devel/lib/moma_system_monitor/monitor_ctl.py"
 
 HTTP_BRIDGE_SCRIPT="${PROJECT_DIR}/ros_http_bridge/ros_http_bridge/http_bridge_node.py"
@@ -100,14 +103,14 @@ tmux send-keys -t "${SESSION}:sensors.1" \
   "${ROS_SETUP} && roslaunch livox_ros_driver2 msg_MID360.launch" C-m
 tmux split-window -v -t "${SESSION}:sensors.1"
 tmux send-keys -t "${SESSION}:sensors.2" \
-  "${ROS_SETUP} && export LD_LIBRARY_PATH=\"${WORKSPACE}/devel/lib:/opt/ros/noetic/lib:/opt/ros/noetic/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/MVS/lib/64:/opt/MVS/lib/32:/usr/local/cuda/lib64:\${LD_LIBRARY_PATH:-}\" && rosrun mvs_ros_pkg grabImgWithTrigger '${MVS_CONFIG}'" C-m
+  "${MVS_SETUP} && rosrun mvs_ros_pkg grabImgWithTrigger '${MVS_CONFIG}'" C-m
 tmux select-layout -t "${SESSION}:sensors" tiled
 monitor_wait_stage sensors 90
 
 monitor_begin_stage localization
 tmux new-window -t "${SESSION}" -n localization
 tmux send-keys -t "${SESSION}:localization.0" \
-  "${ROS_SETUP} && export LD_LIBRARY_PATH='${WORKSPACE}/devel/lib:/opt/ros/noetic/lib:/opt/ros/noetic/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/MVS/lib/64:/opt/MVS/lib/32:/usr/local/cuda/lib64' && roslaunch lm_bringup moma_localize.launch" C-m
+  "${MVS_SETUP} && roslaunch lm_bringup moma_localize.launch" C-m
 tmux select-layout -t "${SESSION}:localization" tiled
 monitor_wait_stage localization 120
 
