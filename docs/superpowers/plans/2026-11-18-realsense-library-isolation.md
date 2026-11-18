@@ -35,3 +35,16 @@
 - [ ] Route ordinary ROS commands through `ROS_SETUP` and MVS-dependent commands through `MVS_SETUP`.
 - [ ] Run the static tests and `bash -n start_all.sh`.
 - [ ] Commit only the intended startup isolation files and documentation.
+
+### Task 2: Improve live startup diagnostics
+
+**Files:**
+- Modify: `moma_system_monitor/scripts/monitor_ctl.py`
+- Create: `moma_system_monitor/src/moma_system_monitor/progress.py`
+- Modify: `moma_system_monitor/src/moma_system_monitor/console_view.py`
+- Test: `moma_system_monitor/test/test_monitor_progress.py`
+- Modify: `moma_system_monitor/test/test_console_view.py`
+
+- [ ] Report changing component health while `wait` is blocked on the readiness service.
+- [ ] Convert ROS numeric status codes to readable names in both logs and the dashboard.
+- [ ] Verify focused unit tests, Python compilation, and shell syntax.

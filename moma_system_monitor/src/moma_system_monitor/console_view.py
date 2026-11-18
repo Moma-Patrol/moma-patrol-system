@@ -1,6 +1,31 @@
 """Deterministic text rendering for the terminal dashboard."""
 
 
+STARTUP_STATUS_NAMES = {
+    0: "IDLE",
+    1: "STARTING",
+    2: "WAITING",
+    3: "READY",
+    4: "HEALTHY",
+    5: "DEGRADED",
+    6: "FAILED",
+}
+
+COMPONENT_STATUS_NAMES = {
+    0: "NOT_STARTED",
+    1: "STARTING",
+    2: "READY",
+    3: "HEALTHY",
+    4: "DEGRADED",
+    5: "STALE",
+    6: "FAILED",
+}
+
+
+def _status_name(status, names):
+    return names.get(status, str(status))
+
+
 class ConsoleView:
     def render(self, startup_state, components, diagnostics, terminal_size=(100, 30)):
         width, height = terminal_size
@@ -13,7 +38,8 @@ class ConsoleView:
             lines.extend(["WAITING FOR MONITOR", "No startup state has been published yet."])
             return lines[:height]
 
-        lines.append("SYSTEM: {}".format(startup_state.status))
+        startup_status = _status_name(startup_state.status, STARTUP_STATUS_NAMES)
+        lines.append("SYSTEM: {}".format(startup_status))
         lines.append(
             "CURRENT: [{}/{}] {} ({})".format(
                 startup_state.stage_index,
@@ -27,8 +53,9 @@ class ConsoleView:
         lines.append("COMPONENTS")
         lines.append("-" * min(width, 96))
         for component in sorted(components, key=lambda item: item.name):
-            marker = "!" if component.status not in ("HEALTHY", "READY") else "+"
-            lines.append("[{}] {:28} {:10} {}".format(marker, component.name, component.status, component.detail))
+            component_status = _status_name(component.status, COMPONENT_STATUS_NAMES)
+            marker = "!" if component_status not in ("HEALTHY", "READY") else "+"
+            lines.append("[{}] {:28} {:10} {}".format(marker, component.name, component_status, component.detail))
 
         lines.append("")
         lines.append("WAITING: {}".format(startup_state.waiting_for or "none"))

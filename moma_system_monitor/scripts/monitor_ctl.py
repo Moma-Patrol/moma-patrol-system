@@ -2,14 +2,55 @@
 """Command-line bridge from start_all.sh to the monitor services."""
 
 import sys
+import threading
+import time
 
 import rospy
 
 from moma_system_monitor.srv import BeginStage, GetHealth, WaitUntilReady
+from moma_system_monitor.progress import format_health_progress
 
 
 def usage():
     print("usage: monitor_ctl.py begin <stage_id> | wait <stage_id> [timeout_sec] | get")
+
+
+def wait_with_progress(wait_service, get_health_service, stage_id, timeout):
+    """Wait for readiness while reporting changed health details to stdout."""
+
+    result = {}
+
+    def wait_for_service():
+        try:
+            result["response"] = wait_service(stage_id, timeout)
+        except Exception as exc:  # propagate service errors to the main thread
+            result["error"] = exc
+
+    worker = threading.Thread(target=wait_for_service, name="wait-until-ready")
+    worker.daemon = True
+    worker.start()
+
+    last_signature = None
+    last_print = 0.0
+    while worker.is_alive() and not rospy.is_shutdown():
+        try:
+            health = get_health_service()
+            lines = format_health_progress(health)
+            signature = tuple(lines)
+            now = time.monotonic()
+            if signature != last_signature or now - last_print >= 10.0:
+                for line in lines:
+                    print(line, flush=True)
+                last_signature = signature
+                last_print = now
+        except Exception as exc:
+            print("[health] query failed: {}".format(exc), file=sys.stderr, flush=True)
+        worker.join(timeout=2.0)
+
+    worker.join()
+    if "error" in result:
+        raise result["error"]
+    return result["response"]
 
 
 def main(argv):
@@ -34,7 +75,14 @@ def main(argv):
             return 2
         timeout = float(argv[3]) if len(argv) == 4 else 0.0
         rospy.wait_for_service("/moma_system/wait_until_ready")
-        response = rospy.ServiceProxy("/moma_system/wait_until_ready", WaitUntilReady)(argv[2], timeout)
+        wait_service = rospy.ServiceProxy("/moma_system/wait_until_ready", WaitUntilReady)
+        rospy.wait_for_service("/moma_system/get_health")
+        get_health_service = rospy.ServiceProxy("/moma_system/get_health", GetHealth)
+        print(
+            "[startup] waiting for stage {} (timeout {}s)".format(argv[2], timeout or "configured"),
+            flush=True,
+        )
+        response = wait_with_progress(wait_service, get_health_service, argv[2], timeout)
         print(response.message)
         for check in response.failed_checks:
             print("FAILED: {}".format(check), file=sys.stderr)

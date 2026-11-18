@@ -55,6 +55,30 @@ class ConsoleViewTest(unittest.TestCase):
         lines = self.view.render(None, [], [], terminal_size=(80, 20))
         self.assertIn("WAITING FOR MONITOR", "\n".join(lines))
 
+    def test_render_converts_ros_numeric_status_codes(self):
+        state = SimpleNamespace(
+            status=2,
+            stage_index=2,
+            stage_total=5,
+            stage_id="sensors",
+            stage_name="传感器启动",
+            progress=0.4,
+            waiting_for="realsense:topic:no_data",
+            error="",
+        )
+        component = SimpleNamespace(
+            name="realsense",
+            status=1,
+            detail="topic:no_data",
+        )
+
+        lines = self.view.render(state, [component], [], terminal_size=(100, 20))
+        text = "\n".join(lines)
+
+        self.assertIn("SYSTEM: WAITING", text)
+        self.assertIn("realsense", text)
+        self.assertIn("STARTING", text)
+
 
 if __name__ == "__main__":
     unittest.main()
