@@ -28,6 +28,11 @@ class HealthConfigTest(unittest.TestCase):
         nodes = self.config["components"]["global_localization"]["nodes"]
         self.assertNotIn("/publish_initial_pose", nodes)
 
+    def test_localization_does_not_require_map_to_odom_topic(self):
+        topics = self.config["components"]["global_localization"].get("topics", [])
+        names = {topic["name"] for topic in topics}
+        self.assertNotIn("/map_to_odom", names)
+
     def test_robot_health_accepts_cr10_driver_node(self):
         nodes = self.config["components"]["robot"]["nodes"]
         self.assertIn("/cr10_robot", nodes)

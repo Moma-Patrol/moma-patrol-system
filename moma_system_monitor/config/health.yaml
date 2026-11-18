@@ -64,8 +64,6 @@ components:
   global_localization:
     critical: true
     nodes: [/global_localization, /transform_fusion]
-    topics:
-      - {name: /map_to_odom, type: nav_msgs/Odometry, max_age_sec: 5.0, min_rate_hz: 0.05}
   localization_tf:
     critical: true
     tf:
