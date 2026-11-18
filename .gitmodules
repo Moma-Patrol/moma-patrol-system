@@ -63,3 +63,6 @@
 [submodule "moma_light"]
 	path = moma_light
 	url = https://github.com/Moma-Patrol/moma_light.git
+[submodule "3rd/mvs"]
+	path = 3rd/mvs
+	url = https://github.com/Moma-Patrol/mvs.git
