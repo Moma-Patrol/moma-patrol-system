@@ -61,7 +61,7 @@
 
 - [ ] **Step 3: Populate the initial stage/component configuration**
 
-  Define stages `environment`, `sensors`, `localization`, `navigation_robot`, `application`, and `complete`. Put RealSense, Livox, and MVS in `sensors`; put `patrol` after the application services. Use the existing project names and topic/service contracts as the source of truth.
+  Define stages `environment`, `sensors`, `localization`, `base_driver`, `navigation_robot`, `application`, `patrol`, and `complete`. Put RealSense, Livox, and MVS in `sensors`; gate the external `robot_driver` on `/odom`; put `patrol` after the application services. Use the existing project names and topic/service contracts as the source of truth.
 
 - [ ] **Step 4: Verify package metadata and generated interfaces**
 

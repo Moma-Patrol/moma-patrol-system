@@ -93,6 +93,16 @@ class HealthEvaluatorTest(unittest.TestCase):
 
         self.assertEqual(result.status, "DEGRADED")
 
+    def test_unavailable_ros_master_is_failed(self):
+        result = HealthEvaluator({"master": {"critical": True}}).evaluate(
+            "master",
+            ComponentSnapshot(master_available=False),
+            now=10.0,
+        )
+
+        self.assertEqual(result.status, "FAILED")
+        self.assertEqual(result.failed_checks, ["ros_master:unavailable"])
+
 
 if __name__ == "__main__":
     unittest.main()

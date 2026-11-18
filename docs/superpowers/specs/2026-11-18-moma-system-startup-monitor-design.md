@@ -28,10 +28,12 @@
 当前 `start_all.sh` 启动内容大致如下：
 
 ```text
-传感器窗口：RealSense、Livox、robot_driver
-定位导航窗口：moma_localize、move_base、Dobot
-应用窗口：HTTP bridge、detect、patrol
-相机窗口：MVS camera_stream
+传感器窗口：RealSense、Livox、MVS
+定位窗口：moma_localize
+底盘窗口：robot_driver
+导航机械臂窗口：move_base、Dobot
+应用窗口：HTTP bridge、detect
+巡检窗口：patrol
 ```
 
 现有依赖关系要求：

@@ -2,12 +2,18 @@ cmake_minimum_required(VERSION 3.0.2)
 project(moma_system_monitor)
 
 find_package(catkin REQUIRED COMPONENTS
+  actionlib_msgs
   diagnostic_msgs
   message_generation
+  nav_msgs
   rospy
+  sensor_msgs
   std_msgs
+  std_srvs
   tf2_ros
 )
+
+catkin_python_setup()
 
 add_message_files(
   FILES
@@ -29,10 +35,14 @@ generate_messages(
 
 catkin_package(
   CATKIN_DEPENDS
+    actionlib_msgs
     diagnostic_msgs
     message_runtime
+    nav_msgs
     rospy
+    sensor_msgs
     std_msgs
+    std_srvs
     tf2_ros
 )
 
@@ -40,6 +50,8 @@ catkin_install_python(PROGRAMS
   scripts/system_monitor_node.py
   scripts/monitor_ctl.py
   scripts/console_monitor.py
+  test/fake_health_components.py
+  test/test_monitor_rostest.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 

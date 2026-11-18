@@ -13,6 +13,10 @@ stages:
     name: 定位系统启动
     timeout_sec: 120.0
     components: [fast_lio, global_localization, localization_tf]
+  - id: base_driver
+    name: 移动底盘启动
+    timeout_sec: 60.0
+    components: [base_driver]
   - id: navigation_robot
     name: 导航与机械臂启动
     timeout_sec: 90.0
@@ -20,7 +24,11 @@ stages:
   - id: application
     name: 应用节点启动
     timeout_sec: 90.0
-    components: [http_bridge, detector, patrol_dependencies]
+    components: [http_bridge, detector]
+  - id: patrol
+    name: 巡检节点启动
+    timeout_sec: 60.0
+    components: [patrol_dependencies]
   - id: complete
     name: 系统就绪
     timeout_sec: 5.0
@@ -32,9 +40,10 @@ components:
     nodes: []
   realsense:
     critical: true
-    nodes: [/camera/realsense2_camera_manager]
+    nodes: [/camera/realsense2_camera_manager, /camera/realsense2_camera]
     topics:
       - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1}
+      - {name: /camera/depth/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1}
   livox:
     critical: true
     nodes: [/livox_lidar_publisher2]
@@ -61,6 +70,10 @@ components:
     critical: true
     tf:
       - {parent: map, child: odom}
+  base_driver:
+    critical: true
+    topics:
+      - {name: /odom, type: nav_msgs/Odometry, max_age_sec: 3.0, min_rate_hz: 0.1}
   navigation:
     critical: true
     nodes: [/move_base, /project_body_to_map_2d]
@@ -71,8 +84,8 @@ components:
     nodes: [/CRRobot, /cr5_robot]
     any_node: true
     services:
-      - /dobot_v4_bringup/cr5/srv/EnableRobot
-      - /dobot_v4_bringup/cr5/srv/ServoJ
+      - /dobot_v4_bringup/srv/EnableRobot
+      - /dobot_v4_bringup/srv/ServoJ
   http_bridge:
     critical: true
     nodes: [/http_ros_flask_node, /http_ros_worker_node]

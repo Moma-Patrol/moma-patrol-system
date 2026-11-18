@@ -49,8 +49,12 @@ class StartupController:
             return self._failed_state("startup:previous_stage_failed")
 
         requested_index = self._index(stage_id)
-        if requested_index > 0 and self._index(self.current_stage_id) != requested_index - 1:
-            return self._failed_state("stage:{}:out_of_order".format(stage_id))
+        if requested_index > 0:
+            previous_stage_id = self.stages[requested_index - 1].stage_id
+            if self.current_stage_id != previous_stage_id:
+                return self._failed_state("stage:{}:out_of_order".format(stage_id))
+            if self.state.status not in ("READY", "HEALTHY"):
+                return self._failed_state("stage:{}:previous_not_ready".format(stage_id))
 
         stage = self.stage_by_id[stage_id]
         self.current_stage_id = stage_id

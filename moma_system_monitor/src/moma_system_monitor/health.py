@@ -12,6 +12,7 @@ class TopicSnapshot:
 
 @dataclass
 class ComponentSnapshot:
+    master_available: bool = True
     nodes: Set[str] = field(default_factory=set)
     topics: Dict[str, TopicSnapshot] = field(default_factory=dict)
     services: Set[str] = field(default_factory=set)
@@ -42,6 +43,9 @@ class HealthEvaluator:
         critical = bool(definition.get("critical", True))
         failures = []
         observations = []
+
+        if not snapshot.master_available:
+            failures.append("ros_master:unavailable")
 
         required_nodes = set(definition.get("nodes", []))
         if required_nodes:
@@ -94,8 +98,12 @@ class HealthEvaluator:
         else:
             status = "FAILED"
 
-        age = min((item[0] for item in observations), default=0.0)
+        age = max((item[0] for item in observations), default=0.0)
         rate = min((item[1] for item in observations), default=0.0)
+        last_update = max(
+            (float(observation.last_time) for observation in snapshot.topics.values()),
+            default=0.0,
+        )
         detail = "healthy" if not failures else "; ".join(failures)
         return HealthResult(
             name=name,
@@ -103,7 +111,7 @@ class HealthEvaluator:
             critical=critical,
             detail=detail,
             failed_checks=failures,
-            last_update=float(now) if observations else 0.0,
+            last_update=last_update,
             message_age=age,
             observed_rate=rate,
         )
