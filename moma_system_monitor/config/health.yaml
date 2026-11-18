@@ -43,12 +43,12 @@ components:
     nodes: [/camera/realsense2_camera_manager, /camera/realsense2_camera]
     topics:
       - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1}
-      - {name: /camera/depth/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1}
+      - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1}
   livox:
     critical: true
     nodes: [/livox_lidar_publisher2]
     topics:
-      - {name: /livox/lidar, type: sensor_msgs/PointCloud2, max_age_sec: 3.0, min_rate_hz: 0.1}
+      - {name: /livox/lidar, type: livox_ros_driver2/CustomMsg, max_age_sec: 3.0, min_rate_hz: 0.1}
   mvs:
     critical: true
     nodes: [/mvs_trigger, /mvs_camera_trigger]
