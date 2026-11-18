@@ -81,7 +81,7 @@ components:
       - {name: /move_base/status, type: actionlib_msgs/GoalStatusArray, max_age_sec: 10.0, min_rate_hz: 0.01}
   robot:
     critical: true
-    nodes: [/CRRobot, /cr5_robot]
+    nodes: [/CRRobot, /cr5_robot, /cr10_robot]
     any_node: true
     services:
       - /dobot_v4_bringup/srv/EnableRobot
