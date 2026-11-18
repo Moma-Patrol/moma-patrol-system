@@ -86,7 +86,7 @@ monitor_wait_stage() {
 monitor_wait_ready() {
   echo "[startup] wait monitor service"
   timeout --foreground 30s bash -lc \
-    "${ROS_SETUP} && rosservice wait /moma_system/get_health"
+    "${ROS_SETUP} && python3 -c \"import rospy; rospy.wait_for_service('/moma_system/get_health', timeout=25.0)\""
 }
 
 tmux new-session -d -s "${SESSION}" -n monitor
