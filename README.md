@@ -125,10 +125,10 @@ git lfs pull
 | 定位 | 初始位姿 | `/initialpose` 至少成功收到过一次 `geometry_msgs/PoseWithCovarianceStamped` 消息。 |
 | 底盘 | 底盘里程计 | `/odom` 最近消息不超过 3 秒，发布频率不低于 0.1 Hz。 |
 | 导航 | `/move_base`、`/project_body_to_map_2d` | 两个节点都存在；`/move_base/status` 最近消息不超过 10 秒，发布频率不低于 0.01 Hz。 |
-| 机械臂 | `/CRRobot`、`/cr5_robot` 或 `/cr10_robot` | 候选节点至少存在一个；`/dobot_v4_bringup/srv/RobotMode` 和 `/dobot_v4_bringup/srv/GetErrorID` 服务存在，并且只读查询结果持续更新。 |
+| 机械臂 | `/CRRobot`、`/cr5_robot` 或 `/cr10_robot` | 候选节点至少存在一个；`/dobot_v4_bringup/srv/RobotMode`、`/dobot_v4_bringup/srv/GetErrorID` 和 `/dobot_v4_bringup/srv/EnableRobot` 服务存在，并且只读查询结果持续更新。检测到已连接、模式为 4 且无报警时，监控会自动调用 `EnableRobot`，每 2 秒最多重试一次。 |
 | 机械臂 | 机械臂状态 | `RobotStatus` 消息最近不超过 3 秒，频率不低于 0.1 Hz，且 `is_connected=true`。机械臂必须使能；当前驱动在模式 7、8 运动时可能把 `is_enable` 报为 false，因此允许模式 7、8 作为使能状态豁免。 |
 | 机械臂 | 机械臂模式 | `RobotMode` 查询结果最近不超过 3 秒，模式必须是配置允许的 `5、7、8`。 |
-| 机械臂 | 机械臂报警 | `GetErrorID` 查询结果最近不超过 3 秒，且返回的报警码列表必须为空；存在任意报警码即判定不健康。监控不会发送 `ServoJ`，也不会通过运动指令探测健康状态。 |
+| 机械臂 | 机械臂报警 | `GetErrorID` 查询结果最近不超过 3 秒，且返回的报警码列表必须为空；存在任意报警码即判定不健康。自动使能不会清除报警、不会自动上电，监控也不会发送 `ServoJ` 或其他运动指令探测健康状态。 |
 | 应用 | HTTP bridge：`/http_ros_flask_node`、`/http_ros_worker_node` | 两个节点都存在，并且 `/robot/report/data`、`/robot/complete` 服务已注册。 |
 | 应用 | 检测：`/detect_node` | 节点存在，且 `/detectPic` 服务已注册。 |
 | 巡检 | `/patrol_node` | 节点存在，且 `/robot/start` 服务已注册。 |

@@ -48,6 +48,48 @@ class HealthResult:
     observed_rate: float = 0.0
 
 
+def should_auto_enable_robot(
+    robot,
+    now,
+    status_max_age_sec=3.0,
+    mode_max_age_sec=3.0,
+    error_max_age_sec=3.0,
+    last_attempt=0.0,
+    retry_interval_sec=2.0,
+):
+    """Guard automatic EnableRobot with fresh, safe read-only state."""
+
+    if robot is None or not robot.is_connected or robot.mode != 4:
+        return False
+    if robot.status_last_time <= 0.0:
+        return False
+    if (
+        status_max_age_sec > 0.0
+        and float(now) - float(robot.status_last_time) > float(status_max_age_sec)
+    ):
+        return False
+    if robot.mode_error or robot.mode_last_time <= 0.0:
+        return False
+    if (
+        mode_max_age_sec > 0.0
+        and float(now) - float(robot.mode_last_time) > float(mode_max_age_sec)
+    ):
+        return False
+    if robot.error_error or robot.error_last_time <= 0.0 or robot.error_ids:
+        return False
+    if (
+        error_max_age_sec > 0.0
+        and float(now) - float(robot.error_last_time) > float(error_max_age_sec)
+    ):
+        return False
+    if (
+        last_attempt > 0.0
+        and float(now) - float(last_attempt) < float(retry_interval_sec)
+    ):
+        return False
+    return True
+
+
 class HealthEvaluator:
     """Evaluate configured component requirements against a graph snapshot."""
 

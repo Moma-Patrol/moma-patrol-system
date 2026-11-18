@@ -48,8 +48,9 @@ class HealthConfigTest(unittest.TestCase):
         self.assertEqual(status_topic["type"], "dobot_v4_bringup/RobotStatus")
         self.assertIn("/dobot_v4_bringup/srv/RobotMode", robot["services"])
         self.assertIn("/dobot_v4_bringup/srv/GetErrorID", robot["services"])
-        self.assertNotIn("/dobot_v4_bringup/srv/EnableRobot", robot["services"])
+        self.assertIn("/dobot_v4_bringup/srv/EnableRobot", robot["services"])
         self.assertNotIn("/dobot_v4_bringup/srv/ServoJ", robot["services"])
+        self.assertTrue(robot["robot_status"]["auto_enable"])
         self.assertEqual(robot["robot_status"]["allowed_modes"], [5, 7, 8])
 
     def test_localization_requires_fresh_map_to_body_tf_and_initial_pose_once(self):

@@ -12,7 +12,7 @@ import tf2_ros
 import yaml
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from dobot_v4_bringup.msg import RobotStatus
-from dobot_v4_bringup.srv import GetErrorID, RobotMode
+from dobot_v4_bringup.srv import EnableRobot, GetErrorID, RobotMode
 
 from moma_system_monitor.msg import ComponentHealth, StartupState
 from moma_system_monitor.monitor_core import MonitorCore
@@ -130,8 +130,11 @@ class SystemMonitor:
         self.robot_status_topic = ""
         self.robot_mode_service = ""
         self.robot_error_service = ""
+        self.robot_enable_service = ""
         self.robot_mode_proxy = None
         self.robot_error_proxy = None
+        self.robot_enable_proxy = None
+        self.robot_enable_last_attempt = 0.0
         self.robot_probe_lock = threading.Lock()
         self.robot_probe_inflight = False
         self.tf_runtime = {}
@@ -200,8 +203,15 @@ class SystemMonitor:
         self.robot_error_service = robot_config.get(
             "error_service", "/dobot_v4_bringup/srv/GetErrorID"
         )
+        self.robot_enable_service = robot_config.get(
+            "enable_service", "/dobot_v4_bringup/srv/EnableRobot"
+        )
         self.robot_mode_proxy = rospy.ServiceProxy(self.robot_mode_service, RobotMode)
         self.robot_error_proxy = rospy.ServiceProxy(self.robot_error_service, GetErrorID)
+        if robot_config.get("auto_enable", False):
+            self.robot_enable_proxy = rospy.ServiceProxy(
+                self.robot_enable_service, EnableRobot
+            )
 
     def _robot_status_callback(self, message):
         self.robot_runtime.record_status(message, time.monotonic())
@@ -243,6 +253,45 @@ class SystemMonitor:
             self.robot_runtime.record_errors(response.error_id, now)
         except Exception as exc:
             self.robot_runtime.record_error_query_error(exc)
+
+        self._auto_enable_robot_if_needed(now)
+
+    def _auto_enable_robot_if_needed(self, now):
+        definition = self.config.get("components", {}).get("robot", {})
+        robot_config = definition.get("robot_status") or definition.get("robot") or {}
+        if self.robot_enable_proxy is None or not robot_config.get("auto_enable", False):
+            return
+
+        from moma_system_monitor.health import should_auto_enable_robot
+
+        retry_interval = float(robot_config.get("enable_retry_sec", 2.0))
+        robot = self.robot_runtime.snapshot()
+        if not should_auto_enable_robot(
+            robot,
+            now,
+            status_max_age_sec=float(robot_config.get("status_max_age_sec", 3.0)),
+            mode_max_age_sec=float(robot_config.get("mode_max_age_sec", 3.0)),
+            error_max_age_sec=float(robot_config.get("error_max_age_sec", 3.0)),
+            last_attempt=self.robot_enable_last_attempt,
+            retry_interval_sec=retry_interval,
+        ):
+            return
+
+        self.robot_enable_last_attempt = float(now)
+        try:
+            rospy.wait_for_service(self.robot_enable_service, timeout=0.05)
+            response = self.robot_enable_proxy()
+            result = int(response.res)
+            if result == 0:
+                rospy.loginfo_throttle(
+                    5.0, "Auto enable requested for the disabled robot"
+                )
+            else:
+                rospy.logwarn_throttle(
+                    5.0, "Auto EnableRobot failed with response %s", result
+                )
+        except Exception as exc:
+            rospy.logwarn_throttle(5.0, "Auto EnableRobot call failed: %s", exc)
 
     def _topic_callback(self, message, topic_name):
         now = time.monotonic()

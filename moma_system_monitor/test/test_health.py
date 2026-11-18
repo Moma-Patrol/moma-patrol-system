@@ -10,6 +10,7 @@ from moma_system_monitor.health import (  # noqa: E402
     HealthEvaluator,
     RobotSnapshot,
     TopicSnapshot,
+    should_auto_enable_robot,
 )
 
 
@@ -311,6 +312,61 @@ class RobotHealthEvaluatorTest(unittest.TestCase):
         self.assertEqual(result.status, "FAILED")
         self.assertIn("robot_mode:query_failed", result.failed_checks)
         self.assertIn("robot_error:query_failed", result.failed_checks)
+
+    def test_auto_enable_is_allowed_for_connected_disabled_robot_without_alarm(self):
+        robot = RobotSnapshot(
+            status_last_time=9.5,
+            status_rate_hz=10.0,
+            is_connected=True,
+            is_enabled=False,
+            mode=4,
+            mode_last_time=9.5,
+            error_ids=(),
+            error_last_time=9.5,
+        )
+
+        self.assertTrue(should_auto_enable_robot(robot, now=10.0))
+
+    def test_auto_enable_is_blocked_by_alarm_or_stale_error_query(self):
+        alarmed_robot = RobotSnapshot(
+            is_connected=True,
+            mode=4,
+            error_ids=(1537,),
+            error_last_time=9.5,
+        )
+        stale_robot = RobotSnapshot(
+            is_connected=True,
+            mode=4,
+            error_ids=(),
+            error_last_time=1.0,
+        )
+
+        self.assertFalse(should_auto_enable_robot(alarmed_robot, now=10.0))
+        self.assertFalse(should_auto_enable_robot(stale_robot, now=10.0))
+
+    def test_auto_enable_respects_retry_interval(self):
+        robot = RobotSnapshot(
+            is_connected=True,
+            mode=4,
+            error_ids=(),
+            error_last_time=9.5,
+        )
+
+        self.assertFalse(
+            should_auto_enable_robot(robot, now=10.0, last_attempt=9.5)
+        )
+
+    def test_auto_enable_requires_fresh_robot_status(self):
+        robot = RobotSnapshot(
+            status_last_time=1.0,
+            is_connected=True,
+            mode=4,
+            mode_last_time=9.5,
+            error_ids=(),
+            error_last_time=9.5,
+        )
+
+        self.assertFalse(should_auto_enable_robot(robot, now=10.0))
 
 
 if __name__ == "__main__":
