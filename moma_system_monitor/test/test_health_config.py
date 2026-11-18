@@ -24,6 +24,10 @@ class HealthConfigTest(unittest.TestCase):
         livox_topic = next(topic for topic in topics if topic["name"] == "/livox/lidar")
         self.assertEqual(livox_topic["type"], "livox_ros_driver2/CustomMsg")
 
+    def test_localization_does_not_require_one_shot_initial_pose_node(self):
+        nodes = self.config["components"]["global_localization"]["nodes"]
+        self.assertNotIn("/publish_initial_pose", nodes)
+
 
 if __name__ == "__main__":
     unittest.main()
