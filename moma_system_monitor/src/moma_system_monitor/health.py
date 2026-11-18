@@ -1,13 +1,27 @@
 """ROS-independent component health evaluation."""
 
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, Set, Tuple
+from typing import Dict, Iterable, Optional, Set, Tuple
 
 
 @dataclass(frozen=True)
 class TopicSnapshot:
     last_time: float = 0.0
     rate_hz: float = 0.0
+
+
+@dataclass(frozen=True)
+class RobotSnapshot:
+    status_last_time: float = 0.0
+    status_rate_hz: float = 0.0
+    is_connected: bool = False
+    is_enabled: bool = False
+    mode: Optional[int] = None
+    mode_last_time: float = 0.0
+    mode_error: str = ""
+    error_ids: Tuple[int, ...] = ()
+    error_last_time: float = 0.0
+    error_error: str = ""
 
 
 @dataclass
@@ -18,6 +32,7 @@ class ComponentSnapshot:
     services: Set[str] = field(default_factory=set)
     actions: Set[str] = field(default_factory=set)
     tfs: Set[Tuple[str, str]] = field(default_factory=set)
+    robot: Optional[RobotSnapshot] = None
 
 
 @dataclass
@@ -85,6 +100,10 @@ class HealthEvaluator:
             if pair not in snapshot.tfs:
                 failures.append("tf:{}->{}:missing".format(*pair))
 
+        robot_definition = definition.get("robot")
+        if robot_definition is not None:
+            failures.extend(self._evaluate_robot(robot_definition, snapshot.robot, now))
+
         if not failures:
             status = "HEALTHY"
         elif any(check.endswith(":stale") for check in failures):
@@ -115,6 +134,58 @@ class HealthEvaluator:
             message_age=age,
             observed_rate=rate,
         )
+
+    @staticmethod
+    def _evaluate_robot(definition, robot, now):
+        if robot is None:
+            return [
+                "robot_status:no_data",
+                "robot_mode:no_data",
+                "robot_error:no_data",
+            ]
+
+        failures = []
+        status_max_age = float(definition.get("status_max_age_sec", 0.0))
+        status_min_rate = float(definition.get("status_min_rate_hz", 0.0))
+        if robot.status_last_time <= 0.0:
+            failures.append("robot_status:no_data")
+        else:
+            status_age = max(0.0, float(now) - float(robot.status_last_time))
+            if status_max_age > 0.0 and status_age > status_max_age:
+                failures.append("robot_status:stale")
+            if status_min_rate > 0.0 and robot.status_rate_hz < status_min_rate:
+                failures.append("robot_status:rate")
+            if not robot.is_connected:
+                failures.append("robot:disconnected")
+            if not robot.is_enabled:
+                failures.append("robot:not_enabled")
+
+        mode_max_age = float(definition.get("mode_max_age_sec", 0.0))
+        if robot.mode_error:
+            failures.append("robot_mode:query_failed")
+        elif robot.mode is None or robot.mode_last_time <= 0.0:
+            failures.append("robot_mode:no_data")
+        else:
+            mode_age = max(0.0, float(now) - float(robot.mode_last_time))
+            if mode_max_age > 0.0 and mode_age > mode_max_age:
+                failures.append("robot_mode:stale")
+            allowed_modes = set(int(mode) for mode in definition.get("allowed_modes", []))
+            if allowed_modes and int(robot.mode) not in allowed_modes:
+                failures.append("robot:mode:{}:not_allowed".format(robot.mode))
+
+        error_max_age = float(definition.get("error_max_age_sec", 0.0))
+        if robot.error_error:
+            failures.append("robot_error:query_failed")
+        elif robot.error_last_time <= 0.0:
+            failures.append("robot_error:no_data")
+        else:
+            error_age = max(0.0, float(now) - float(robot.error_last_time))
+            if error_max_age > 0.0 and error_age > error_max_age:
+                failures.append("robot_error:stale")
+            if robot.error_ids:
+                ids = ",".join(str(error_id) for error_id in robot.error_ids)
+                failures.append("robot:alarm:{}".format(ids))
+        return failures
 
 
 def merge_failed_checks(results: Iterable[HealthResult]):

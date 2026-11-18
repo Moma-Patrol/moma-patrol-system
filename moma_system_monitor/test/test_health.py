@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from moma_system_monitor.health import (  # noqa: E402
     ComponentSnapshot,
     HealthEvaluator,
+    RobotSnapshot,
     TopicSnapshot,
 )
 
@@ -102,6 +103,138 @@ class HealthEvaluatorTest(unittest.TestCase):
 
         self.assertEqual(result.status, "FAILED")
         self.assertEqual(result.failed_checks, ["ros_master:unavailable"])
+
+
+class RobotHealthEvaluatorTest(unittest.TestCase):
+    def setUp(self):
+        self.config = {
+            "critical": True,
+            "robot": {
+                "status_max_age_sec": 3.0,
+                "status_min_rate_hz": 0.1,
+                "mode_max_age_sec": 3.0,
+                "error_max_age_sec": 3.0,
+                "allowed_modes": [5, 7, 8],
+            },
+        }
+        self.evaluator = HealthEvaluator({"robot": self.config})
+
+    def healthy_snapshot(self):
+        return ComponentSnapshot(
+            nodes={"/cr10_robot"},
+            robot=RobotSnapshot(
+                status_last_time=9.5,
+                status_rate_hz=10.0,
+                is_connected=True,
+                is_enabled=True,
+                mode=5,
+                mode_last_time=9.5,
+                error_ids=(),
+                error_last_time=9.5,
+            ),
+        )
+
+    def test_connected_enabled_no_alarm_and_allowed_mode_is_healthy(self):
+        result = self.evaluator.evaluate("robot", self.healthy_snapshot(), now=10.0)
+
+        self.assertEqual(result.status, "HEALTHY")
+        self.assertEqual(result.failed_checks, [])
+
+    def test_alarm_ids_make_robot_failed(self):
+        snapshot = self.healthy_snapshot()
+        snapshot.robot = RobotSnapshot(
+            status_last_time=9.5,
+            status_rate_hz=10.0,
+            is_connected=True,
+            is_enabled=True,
+            mode=5,
+            mode_last_time=9.5,
+            error_ids=(1537, 2001),
+            error_last_time=9.5,
+        )
+
+        result = self.evaluator.evaluate("robot", snapshot, now=10.0)
+
+        self.assertEqual(result.status, "FAILED")
+        self.assertIn("robot:alarm:1537,2001", result.failed_checks)
+
+    def test_disabled_robot_is_not_healthy_even_with_allowed_mode(self):
+        snapshot = self.healthy_snapshot()
+        snapshot.robot = RobotSnapshot(
+            status_last_time=9.5,
+            status_rate_hz=10.0,
+            is_connected=True,
+            is_enabled=False,
+            mode=5,
+            mode_last_time=9.5,
+            error_ids=(),
+            error_last_time=9.5,
+        )
+
+        result = self.evaluator.evaluate("robot", snapshot, now=10.0)
+
+        self.assertEqual(result.status, "FAILED")
+        self.assertIn("robot:not_enabled", result.failed_checks)
+
+    def test_disallowed_mode_is_not_healthy(self):
+        snapshot = self.healthy_snapshot()
+        snapshot.robot = RobotSnapshot(
+            status_last_time=9.5,
+            status_rate_hz=10.0,
+            is_connected=True,
+            is_enabled=True,
+            mode=9,
+            mode_last_time=9.5,
+            error_ids=(),
+            error_last_time=9.5,
+        )
+
+        result = self.evaluator.evaluate("robot", snapshot, now=10.0)
+
+        self.assertEqual(result.status, "FAILED")
+        self.assertIn("robot:mode:9:not_allowed", result.failed_checks)
+
+    def test_stale_status_mode_and_error_queries_are_reported(self):
+        snapshot = ComponentSnapshot(
+            nodes={"/cr10_robot"},
+            robot=RobotSnapshot(
+                status_last_time=1.0,
+                status_rate_hz=10.0,
+                is_connected=True,
+                is_enabled=True,
+                mode=5,
+                mode_last_time=1.0,
+                error_ids=(),
+                error_last_time=1.0,
+            ),
+        )
+
+        result = self.evaluator.evaluate("robot", snapshot, now=10.0)
+
+        self.assertEqual(result.status, "STALE")
+        self.assertIn("robot_status:stale", result.failed_checks)
+        self.assertIn("robot_mode:stale", result.failed_checks)
+        self.assertIn("robot_error:stale", result.failed_checks)
+
+    def test_failed_read_only_query_is_not_healthy(self):
+        snapshot = self.healthy_snapshot()
+        snapshot.robot = RobotSnapshot(
+            status_last_time=9.5,
+            status_rate_hz=10.0,
+            is_connected=True,
+            is_enabled=True,
+            mode=None,
+            mode_error="service call failed",
+            error_ids=(),
+            error_last_time=9.5,
+            error_error="service call failed",
+        )
+
+        result = self.evaluator.evaluate("robot", snapshot, now=10.0)
+
+        self.assertEqual(result.status, "FAILED")
+        self.assertIn("robot_mode:query_failed", result.failed_checks)
+        self.assertIn("robot_error:query_failed", result.failed_checks)
 
 
 if __name__ == "__main__":
