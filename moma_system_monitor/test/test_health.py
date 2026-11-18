@@ -139,6 +139,10 @@ class RobotHealthEvaluatorTest(unittest.TestCase):
 
         self.assertEqual(result.status, "HEALTHY")
         self.assertEqual(result.failed_checks, [])
+        self.assertIn("connected=True", result.detail)
+        self.assertIn("enabled=True", result.detail)
+        self.assertIn("mode=5", result.detail)
+        self.assertIn("alarms=none", result.detail)
 
     def test_alarm_ids_make_robot_failed(self):
         snapshot = self.healthy_snapshot()
@@ -193,6 +197,23 @@ class RobotHealthEvaluatorTest(unittest.TestCase):
 
         self.assertEqual(result.status, "FAILED")
         self.assertIn("robot:mode:9:not_allowed", result.failed_checks)
+
+    def test_running_mode_is_enabled_even_if_driver_status_flag_is_idle_only(self):
+        snapshot = self.healthy_snapshot()
+        snapshot.robot = RobotSnapshot(
+            status_last_time=9.5,
+            status_rate_hz=10.0,
+            is_connected=True,
+            is_enabled=False,
+            mode=7,
+            mode_last_time=9.5,
+            error_ids=(),
+            error_last_time=9.5,
+        )
+
+        result = self.evaluator.evaluate("robot", snapshot, now=10.0)
+
+        self.assertEqual(result.status, "HEALTHY")
 
     def test_stale_status_mode_and_error_queries_are_reported(self):
         snapshot = ComponentSnapshot(

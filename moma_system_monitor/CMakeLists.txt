@@ -4,6 +4,7 @@ project(moma_system_monitor)
 find_package(catkin REQUIRED COMPONENTS
   actionlib_msgs
   diagnostic_msgs
+  dobot_v4_bringup
   message_generation
   nav_msgs
   rospy
@@ -37,6 +38,7 @@ catkin_package(
   CATKIN_DEPENDS
     actionlib_msgs
     diagnostic_msgs
+    dobot_v4_bringup
     message_runtime
     nav_msgs
     rospy

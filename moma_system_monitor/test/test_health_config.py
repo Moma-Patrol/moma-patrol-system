@@ -32,6 +32,19 @@ class HealthConfigTest(unittest.TestCase):
         nodes = self.config["components"]["robot"]["nodes"]
         self.assertIn("/cr10_robot", nodes)
 
+    def test_robot_health_requires_passive_status_and_read_only_controller_checks(self):
+        robot = self.config["components"]["robot"]
+        status_topic = next(
+            topic
+            for topic in robot["robot_status"]["topics"]
+            if topic["name"] == "/dobot_v4_bringup/msg/RobotStatus"
+        )
+
+        self.assertEqual(status_topic["type"], "dobot_v4_bringup/RobotStatus")
+        self.assertIn("/dobot_v4_bringup/srv/RobotMode", robot["services"])
+        self.assertIn("/dobot_v4_bringup/srv/GetErrorID", robot["services"])
+        self.assertEqual(robot["robot_status"]["allowed_modes"], [5, 7, 8])
+
 
 if __name__ == "__main__":
     unittest.main()

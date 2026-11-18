@@ -11,6 +11,8 @@ import rospy
 import tf2_ros
 import yaml
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from dobot_v4_bringup.msg import RobotStatus
+from dobot_v4_bringup.srv import GetErrorID, RobotMode
 
 from moma_system_monitor.msg import ComponentHealth, StartupState
 from moma_system_monitor.monitor_core import MonitorCore
@@ -44,6 +46,64 @@ class TopicRuntime:
         return TopicSnapshot(last_time=self.last_time, rate_hz=rate_hz)
 
 
+class RobotRuntime:
+    def __init__(self):
+        self.status = TopicRuntime()
+        self.is_connected = False
+        self.is_enabled = False
+        self.mode = None
+        self.mode_last_time = 0.0
+        self.mode_error = ""
+        self.error_ids = ()
+        self.error_last_time = 0.0
+        self.error_error = ""
+        self.lock = threading.Lock()
+
+    def record_status(self, message, now):
+        with self.lock:
+            self.status.record(now)
+            self.is_connected = bool(message.is_connected)
+            self.is_enabled = bool(message.is_enable)
+
+    def record_mode(self, mode, now):
+        with self.lock:
+            self.mode = int(mode)
+            self.mode_last_time = float(now)
+            self.mode_error = ""
+
+    def record_mode_error(self, error):
+        with self.lock:
+            self.mode_error = str(error)
+
+    def record_errors(self, error_ids, now):
+        with self.lock:
+            self.error_ids = tuple(int(error_id) for error_id in error_ids)
+            self.error_last_time = float(now)
+            self.error_error = ""
+
+    def record_error_query_error(self, error):
+        with self.lock:
+            self.error_error = str(error)
+
+    def snapshot(self):
+        from moma_system_monitor.health import RobotSnapshot
+
+        with self.lock:
+            status = self.status.snapshot()
+            return RobotSnapshot(
+                status_last_time=status.last_time,
+                status_rate_hz=status.rate_hz,
+                is_connected=self.is_connected,
+                is_enabled=self.is_enabled,
+                mode=self.mode,
+                mode_last_time=self.mode_last_time,
+                mode_error=self.mode_error,
+                error_ids=self.error_ids,
+                error_last_time=self.error_last_time,
+                error_error=self.error_error,
+            )
+
+
 class SystemMonitor:
     def __init__(self, config):
         self.config = config
@@ -53,6 +113,12 @@ class SystemMonitor:
         self.stage_started_ros_time = rospy.Time(0)
         self.topic_runtime = {}
         self.subscribers = []
+        self.robot_runtime = RobotRuntime()
+        self.robot_status_topic = ""
+        self.robot_mode_service = ""
+        self.robot_error_service = ""
+        self.robot_mode_proxy = None
+        self.robot_error_proxy = None
         self.tf_buffer = tf2_ros.Buffer(cache_time=rospy.Duration(30.0))
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer)
 
@@ -70,6 +136,7 @@ class SystemMonitor:
         rospy.Service("/moma_system/get_health", GetHealth, self.get_health)
 
         self._configure_topic_subscribers()
+        self._configure_robot_monitor()
         hz = max(0.2, float(config.get("monitor_hz", 2.0)))
         self.timer = rospy.Timer(rospy.Duration(1.0 / hz), self._on_timer)
 
@@ -94,6 +161,54 @@ class SystemMonitor:
                     )
                 )
 
+    def _configure_robot_monitor(self):
+        definition = self.config.get("components", {}).get("robot", {})
+        robot_config = definition.get("robot_status") or definition.get("robot")
+        if not robot_config:
+            return
+
+        topics = robot_config.get("topics", [])
+        if topics:
+            self.robot_status_topic = topics[0]["name"]
+            self.subscribers.append(
+                rospy.Subscriber(
+                    self.robot_status_topic,
+                    RobotStatus,
+                    self._robot_status_callback,
+                    queue_size=1,
+                )
+            )
+        self.robot_mode_service = robot_config.get(
+            "mode_service", "/dobot_v4_bringup/srv/RobotMode"
+        )
+        self.robot_error_service = robot_config.get(
+            "error_service", "/dobot_v4_bringup/srv/GetErrorID"
+        )
+        self.robot_mode_proxy = rospy.ServiceProxy(self.robot_mode_service, RobotMode)
+        self.robot_error_proxy = rospy.ServiceProxy(self.robot_error_service, GetErrorID)
+
+    def _robot_status_callback(self, message):
+        self.robot_runtime.record_status(message, time.monotonic())
+
+    def _probe_robot_controller(self):
+        if self.robot_mode_proxy is None or self.robot_error_proxy is None:
+            return
+
+        now = time.monotonic()
+        try:
+            rospy.wait_for_service(self.robot_mode_service, timeout=0.05)
+            response = self.robot_mode_proxy()
+            self.robot_runtime.record_mode(int(response.res), now)
+        except Exception as exc:
+            self.robot_runtime.record_mode_error(exc)
+
+        try:
+            rospy.wait_for_service(self.robot_error_service, timeout=0.05)
+            response = self.robot_error_proxy()
+            self.robot_runtime.record_errors(response.error_id, now)
+        except Exception as exc:
+            self.robot_runtime.record_error_query_error(exc)
+
     def _topic_callback(self, message, topic_name):
         now = time.monotonic()
         with self.condition:
@@ -103,6 +218,7 @@ class SystemMonitor:
     def _read_graph(self):
         from moma_system_monitor.health import ComponentSnapshot
 
+        self._probe_robot_controller()
         try:
             publishers, subscribers, services = self.master.getSystemState()
             known_nodes = set()
@@ -152,6 +268,7 @@ class SystemMonitor:
                 services=service_names,
                 actions=actions,
                 tfs=tfs,
+                robot=self.robot_runtime.snapshot() if name == "robot" else None,
             )
         return snapshots
 
