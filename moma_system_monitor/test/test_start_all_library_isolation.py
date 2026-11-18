@@ -45,6 +45,8 @@ class StartAllLibraryIsolationTest(unittest.TestCase):
 
         self.assertIn(wait_marker, self.script)
         self.assertNotIn('rosservice wait /moma_system/get_health', self.script)
+        self.assertIn('rospy.init_node(', self.script)
+        self.assertLess(self.script.index('rospy.init_node('), self.script.index(wait_marker))
         self.assertLess(self.script.index(wait_marker), self.script.index(console_marker))
         self.assertLess(self.script.index(wait_marker), self.script.index(split_marker))
 
