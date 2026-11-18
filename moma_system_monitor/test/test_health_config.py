@@ -47,6 +47,18 @@ class HealthConfigTest(unittest.TestCase):
         self.assertNotIn("/dobot_v4_bringup/srv/ServoJ", robot["services"])
         self.assertEqual(robot["robot_status"]["allowed_modes"], [5, 7, 8])
 
+    def test_localization_requires_fresh_map_to_body_tf_and_initial_pose_once(self):
+        localization_stage = next(
+            stage for stage in self.config["stages"] if stage["id"] == "localization"
+        )
+        tf_checks = self.config["components"]["localization_tf"]["tf"]
+        initial_pose = self.config["components"]["initial_pose"]
+
+        self.assertIn("initial_pose", localization_stage["components"])
+        self.assertIn({"parent": "map", "child": "body", "max_age_sec": 3.0}, tf_checks)
+        self.assertEqual(initial_pose["topics"][0]["name"], "/initialpose")
+        self.assertTrue(initial_pose["topics"][0]["once"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -104,6 +104,19 @@ class RobotRuntime:
             )
 
 
+class TfRuntime:
+    def __init__(self):
+        self.last_stamp = None
+        self.last_update = 0.0
+
+    def observe(self, stamp, now):
+        stamp = float(stamp)
+        if self.last_stamp is None or stamp != self.last_stamp:
+            self.last_stamp = stamp
+            self.last_update = float(now)
+        return self.last_update
+
+
 class SystemMonitor:
     def __init__(self, config):
         self.config = config
@@ -121,6 +134,7 @@ class SystemMonitor:
         self.robot_error_proxy = None
         self.robot_probe_lock = threading.Lock()
         self.robot_probe_inflight = False
+        self.tf_runtime = {}
         self.tf_buffer = tf2_ros.Buffer(cache_time=rospy.Duration(30.0))
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer)
 
@@ -274,12 +288,23 @@ class SystemMonitor:
                 if action.rstrip("/") + "/status" in published_topics
             }
             tfs = set()
+            tf_last_times = {}
             for tf in definition.get("tf", []):
+                pair = (tf["parent"], tf["child"])
                 try:
-                    if self.tf_buffer.can_transform(
-                        tf["parent"], tf["child"], rospy.Time(0), rospy.Duration(0.0)
-                    ):
-                        tfs.add((tf["parent"], tf["child"]))
+                    transform = self.tf_buffer.lookup_transform(
+                        tf["parent"],
+                        tf["child"],
+                        rospy.Time(0),
+                        rospy.Duration(0.0),
+                    )
+                    runtime = self.tf_runtime.setdefault(pair, TfRuntime())
+                    last_update = runtime.observe(
+                        transform.header.stamp.to_sec(), time.monotonic()
+                    )
+                    if last_update > 0.0:
+                        tfs.add(pair)
+                        tf_last_times[pair] = last_update
                 except Exception:
                     pass
             snapshots[name] = ComponentSnapshot(
@@ -289,6 +314,7 @@ class SystemMonitor:
                 services=service_names,
                 actions=actions,
                 tfs=tfs,
+                tf_last_times=tf_last_times,
                 robot=self.robot_runtime.snapshot() if name == "robot" else None,
             )
         return snapshots

@@ -12,7 +12,7 @@ stages:
   - id: localization
     name: 定位系统启动
     timeout_sec: 120.0
-    components: [fast_lio, global_localization, localization_tf]
+    components: [fast_lio, global_localization, localization_tf, initial_pose]
   - id: base_driver
     name: 移动底盘启动
     timeout_sec: 60.0
@@ -69,7 +69,11 @@ components:
   localization_tf:
     critical: true
     tf:
-      - {parent: map, child: odom}
+      - {parent: map, child: body, max_age_sec: 3.0}
+  initial_pose:
+    critical: true
+    topics:
+      - {name: /initialpose, type: geometry_msgs/PoseWithCovarianceStamped, once: true}
   base_driver:
     critical: true
     topics:

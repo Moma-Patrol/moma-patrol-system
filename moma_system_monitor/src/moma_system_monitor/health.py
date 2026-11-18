@@ -32,6 +32,7 @@ class ComponentSnapshot:
     services: Set[str] = field(default_factory=set)
     actions: Set[str] = field(default_factory=set)
     tfs: Set[Tuple[str, str]] = field(default_factory=set)
+    tf_last_times: Dict[Tuple[str, str], float] = field(default_factory=dict)
     robot: Optional[RobotSnapshot] = None
 
 
@@ -80,6 +81,8 @@ class HealthEvaluator:
 
             age = max(0.0, float(now) - float(observation.last_time))
             observations.append((age, float(observation.rate_hz)))
+            if topic.get("once", False):
+                continue
             max_age = float(topic.get("max_age_sec", 0.0))
             min_rate = float(topic.get("min_rate_hz", 0.0))
             if max_age > 0.0 and age > max_age:
@@ -99,6 +102,14 @@ class HealthEvaluator:
             pair = (tf["parent"], tf["child"])
             if pair not in snapshot.tfs:
                 failures.append("tf:{}->{}:missing".format(*pair))
+                continue
+            max_age = float(tf.get("max_age_sec", 0.0))
+            if max_age > 0.0:
+                last_time = float(snapshot.tf_last_times.get(pair, 0.0))
+                if last_time <= 0.0:
+                    failures.append("tf:{}->{}:no_data".format(*pair))
+                elif float(now) - last_time > max_age:
+                    failures.append("tf:{}->{}:stale".format(*pair))
 
         robot_definition = definition.get("robot") or definition.get("robot_status")
         if robot_definition is not None:

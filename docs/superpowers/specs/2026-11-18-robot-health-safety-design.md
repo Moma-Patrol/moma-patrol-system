@@ -59,3 +59,12 @@
 - `GetErrorID` 服务失败时，组件不是 `HEALTHY`。
 - 监控器源码中不存在主动调用 `ServoJ` 的逻辑。
 - 健康详情包含可诊断的模式、报警码、连接和使能状态。
+
+## 定位健康补充条件
+
+定位阶段还要求：
+
+- `map -> body` TF 必须存在，并且其最新 TF 时间戳持续变化；超过 3 秒没有新的 TF 更新时判定为 `STALE`。
+- `/initialpose` 必须至少收到过一次 `geometry_msgs/PoseWithCovarianceStamped` 消息；这是一次性初始化事件，收到后不要求持续发布。
+
+监控器只观察 TF 和 `/initialpose`，不会发布或伪造 `map -> body` TF。

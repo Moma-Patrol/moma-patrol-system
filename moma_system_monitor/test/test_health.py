@@ -104,6 +104,61 @@ class HealthEvaluatorTest(unittest.TestCase):
         self.assertEqual(result.status, "FAILED")
         self.assertEqual(result.failed_checks, ["ros_master:unavailable"])
 
+    def test_stale_tf_is_not_healthy_even_when_transform_is_cached(self):
+        evaluator = HealthEvaluator(
+            {
+                "localization_tf": {
+                    "critical": True,
+                    "tf": [
+                        {
+                            "parent": "map",
+                            "child": "body",
+                            "max_age_sec": 2.0,
+                        }
+                    ],
+                }
+            }
+        )
+
+        result = evaluator.evaluate(
+            "localization_tf",
+            ComponentSnapshot(
+                tfs={("map", "body")},
+                tf_last_times={("map", "body"): 1.0},
+            ),
+            now=10.0,
+        )
+
+        self.assertEqual(result.status, "STALE")
+        self.assertIn("tf:map->body:stale", result.failed_checks)
+
+    def test_one_shot_topic_remains_healthy_after_first_message(self):
+        evaluator = HealthEvaluator(
+            {
+                "initial_pose": {
+                    "critical": True,
+                    "topics": [
+                        {
+                            "name": "/initialpose",
+                            "once": True,
+                            "max_age_sec": 0.1,
+                            "min_rate_hz": 10.0,
+                        }
+                    ],
+                }
+            }
+        )
+
+        result = evaluator.evaluate(
+            "initial_pose",
+            ComponentSnapshot(
+                topics={"/initialpose": TopicSnapshot(last_time=1.0, rate_hz=0.0)}
+            ),
+            now=10.0,
+        )
+
+        self.assertEqual(result.status, "HEALTHY")
+
 
 class RobotHealthEvaluatorTest(unittest.TestCase):
     def setUp(self):
