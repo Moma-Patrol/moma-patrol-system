@@ -7,6 +7,7 @@ import rospy
 import yaml
 
 from moma_system_monitor.msg import StartupState
+from moma_system_monitor.audio_logic import select_audio
 from robot_audio_player.srv import PlayAudio, SelectAudioFile, StopAudio
 
 
@@ -53,17 +54,13 @@ class AudioAnnouncer:
     def _startup_callback(self, message):
         stage_id = str(message.stage_id or "")
         status = int(message.status)
-        if status in (StartupState.STARTING, StartupState.WAITING):
-            file_path = self.stage_files.get(stage_id, "")
-            key = (stage_id, "started")
-        elif status == StartupState.READY:
-            file_path = self.ready_file
-            key = (stage_id, "ready")
-        elif status == StartupState.FAILED:
-            file_path = self.failed_file
-            key = (stage_id, "failed")
-        else:
-            return
+        file_path, key = select_audio(
+            stage_id,
+            status,
+            self.stage_files,
+            self.ready_file,
+            self.failed_file,
+        )
 
         if not file_path or key == self._last_key:
             return
