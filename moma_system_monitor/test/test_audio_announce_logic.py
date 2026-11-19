@@ -20,9 +20,10 @@ def test_ready_audio_is_only_announced_for_the_complete_stage():
 
 
 def test_stage_and_failed_audio_keep_their_existing_mapping():
-    assert select_audio("sensors", 1, STAGE_FILES, "ready.mp3", "failed.mp3") == (
+    assert select_audio("sensors", 1, STAGE_FILES, "ready.mp3", "failed.mp3") == ("", None)
+    assert select_audio("sensors", 2, STAGE_FILES, "ready.mp3", "failed.mp3") == (
         "startup_sensors.mp3",
-        ("sensors", "started"),
+        ("sensors", "waiting"),
     )
     assert select_audio("sensors", 6, STAGE_FILES, "ready.mp3", "failed.mp3") == (
         "failed.mp3",

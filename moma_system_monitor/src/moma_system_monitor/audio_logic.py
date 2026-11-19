@@ -7,9 +7,9 @@ def select_audio(stage_id, status, stage_files, ready_file, failed_file):
     READY/HEALTHY is a per-stage status, so the completion file is reserved
     for the final ``complete`` stage only.
     """
-    if status in (1, 2):  # StartupState.STARTING, WAITING
+    if status == 2:  # StartupState.WAITING
         file_path = stage_files.get(stage_id, "")
-        return file_path, (stage_id, "started") if file_path else None
+        return file_path, (stage_id, "waiting") if file_path else None
     if status in (3, 4) and stage_id == "complete":  # READY, HEALTHY
         return ready_file, (stage_id, "ready") if ready_file else None
     if status == 6:  # StartupState.FAILED
