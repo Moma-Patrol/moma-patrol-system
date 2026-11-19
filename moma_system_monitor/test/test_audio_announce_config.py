@@ -14,7 +14,6 @@ EXPECTED_STAGES = (
     "navigation_robot",
     "application",
     "patrol",
-    "complete",
 )
 
 
@@ -24,6 +23,7 @@ def test_every_startup_state_has_a_dedicated_audio_file():
 
     assert tuple(stage_files) == EXPECTED_STAGES
     assert len(set(stage_files.values())) == len(EXPECTED_STAGES)
+    assert "complete" not in stage_files
     for filename in stage_files.values():
         assert (AUDIO_DIR / filename).is_file(), filename
 

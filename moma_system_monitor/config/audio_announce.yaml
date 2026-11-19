@@ -9,6 +9,5 @@ stage_files:
   navigation_robot: startup_navigation_robot.mp3
   application: startup_application.mp3
   patrol: startup_patrol.mp3
-  complete: startup_complete.mp3
 ready_file: startup_complete.mp3
 failed_file: startup_failed.mp3
