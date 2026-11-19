@@ -186,6 +186,8 @@ def format_health_progress(health, use_color=False):
                     component.observed_rate,
                 )
             )
+        for item in getattr(component, "metadata", [])[:3]:
+            lines.append("[health] {} config: {}".format(component.name, item))
     if state.error:
         lines.append(
             "[startup] error: {}".format(_color(state.error, "red", use_color))

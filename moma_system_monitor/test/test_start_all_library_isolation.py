@@ -35,8 +35,13 @@ class StartAllLibraryIsolationTest(unittest.TestCase):
         )
 
     def test_mvs_and_localization_use_mvs_setup(self):
-        self.assertIn('"${MVS_SETUP} && rosrun mvs_ros_pkg', self.script)
+        self.assertIn('"${MVS_SETUP} && rosrun mvs camera_stream"', self.script)
+        self.assertNotIn("rosrun mvs_ros_pkg grabImgWithTrigger", self.script)
         self.assertIn('"${MVS_SETUP} && roslaunch lm_bringup', self.script)
+
+    def test_mvs_startup_does_not_require_the_legacy_trigger_config(self):
+        self.assertNotIn("MVS_CONFIG=", self.script)
+        self.assertNotIn('"${MVS_CONFIG}"', self.script)
 
     def test_console_starts_only_after_monitor_service_is_ready(self):
         wait_marker = "rospy.wait_for_service('/moma_system/get_health'"

@@ -56,6 +56,8 @@ class ConsoleView:
             component_status = _status_name(component.status, COMPONENT_STATUS_NAMES)
             marker = "!" if component_status not in ("HEALTHY", "READY") else "+"
             lines.append("[{}] {:28} {:10} {}".format(marker, component.name, component_status, component.detail))
+            for item in getattr(component, "metadata", [])[:3]:
+                lines.append("    > {}".format(item))
 
         lines.append("")
         lines.append("WAITING: {}".format(startup_state.waiting_for or "none"))

@@ -8,6 +8,14 @@ from typing import Dict, Iterable, Optional, Set, Tuple
 class TopicSnapshot:
     last_time: float = 0.0
     rate_hz: float = 0.0
+    frame_id: str = ""
+    width: int = 0
+    height: int = 0
+    encoding: str = ""
+    step: int = 0
+    data_size: int = 0
+    action_failure: str = ""
+    action_failure_age: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -46,6 +54,7 @@ class HealthResult:
     last_update: float = 0.0
     message_age: float = 0.0
     observed_rate: float = 0.0
+    metadata: list = field(default_factory=list)
 
 
 def should_auto_enable_robot(
@@ -101,6 +110,7 @@ class HealthEvaluator:
         critical = bool(definition.get("critical", True))
         failures = []
         observations = []
+        image_details = []
 
         if not snapshot.master_available:
             failures.append("ros_master:unavailable")
@@ -131,6 +141,54 @@ class HealthEvaluator:
                 failures.append("topic:{}:stale".format(topic_name))
             if min_rate > 0.0 and observation.rate_hz < min_rate:
                 failures.append("topic:{}:rate".format(topic_name))
+            expected_frame_id = str(topic.get("frame_id_contains", ""))
+            if expected_frame_id and expected_frame_id not in observation.frame_id:
+                failures.append(
+                    "topic:{}:frame_id:{}".format(
+                        topic_name, observation.frame_id or "missing"
+                    )
+                )
+            if topic.get("image", False):
+                image_details.append(
+                    "image:{}={}x{} encoding={} step={} bytes={}".format(
+                        topic_name,
+                        observation.width,
+                        observation.height,
+                        observation.encoding or "missing",
+                        observation.step,
+                        observation.data_size,
+                    )
+                )
+                if observation.width <= 0 or observation.height <= 0:
+                    failures.append(
+                        "topic:{}:image:invalid_dimensions".format(topic_name)
+                    )
+                if not observation.encoding:
+                    failures.append(
+                        "topic:{}:image:encoding_missing".format(topic_name)
+                    )
+                if observation.step <= 0:
+                    failures.append(
+                        "topic:{}:image:step_invalid".format(topic_name)
+                    )
+                if observation.data_size <= 0:
+                    failures.append("topic:{}:image:empty".format(topic_name))
+                elif (
+                    observation.step > 0
+                    and observation.height > 0
+                    and observation.data_size < observation.step * observation.height
+                ):
+                    failures.append("topic:{}:image:truncated".format(topic_name))
+            if observation.action_failure:
+                max_failure_age = float(
+                    topic.get("action_failure_max_age_sec", 0.0)
+                )
+                if max_failure_age <= 0.0 or observation.action_failure_age <= max_failure_age:
+                    failures.append(
+                        "action:{}:{}".format(
+                            topic_name, observation.action_failure
+                        )
+                    )
 
         for service in definition.get("services", []):
             if service not in snapshot.services:
@@ -177,6 +235,8 @@ class HealthEvaluator:
             default=0.0,
         )
         detail = "healthy" if not failures else "; ".join(failures)
+        if image_details:
+            detail = "{}; {}".format(detail, "; ".join(image_details))
         if robot_definition is not None:
             detail = self._robot_detail(snapshot.robot)
             if failures:
@@ -190,6 +250,7 @@ class HealthEvaluator:
             last_update=last_update,
             message_age=age,
             observed_rate=rate,
+            metadata=[str(item) for item in definition.get("metadata", [])],
         )
 
     @staticmethod
