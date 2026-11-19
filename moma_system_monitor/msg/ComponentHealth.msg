@@ -15,3 +15,4 @@ string[] failed_checks
 time last_update
 float32 message_age
 float32 observed_rate
+string[] metadata

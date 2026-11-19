@@ -24,6 +24,17 @@ class HealthConfigTest(unittest.TestCase):
         livox_topic = next(topic for topic in topics if topic["name"] == "/livox/lidar")
         self.assertEqual(livox_topic["type"], "livox_ros_driver2/CustomMsg")
 
+    def test_mvs_health_monitors_camera_stream_and_image_topic(self):
+        mvs = self.config["components"]["mvs"]
+        self.assertEqual(mvs["nodes"], ["/camera_stream"])
+        image_topic = next(
+            topic
+            for topic in mvs["topics"]
+            if topic["name"] == "/left_camera/image"
+        )
+        self.assertEqual(image_topic["type"], "sensor_msgs/Image")
+        self.assertTrue(image_topic["image"])
+
     def test_localization_does_not_require_one_shot_initial_pose_node(self):
         nodes = self.config["components"]["global_localization"]["nodes"]
         self.assertNotIn("/publish_initial_pose", nodes)

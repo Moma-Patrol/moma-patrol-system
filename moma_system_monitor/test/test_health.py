@@ -160,6 +160,90 @@ class HealthEvaluatorTest(unittest.TestCase):
 
         self.assertEqual(result.status, "HEALTHY")
 
+    def test_valid_image_topic_reports_image_metadata(self):
+        evaluator = HealthEvaluator(
+            {
+                "mvs": {
+                    "critical": True,
+                    "nodes": ["/camera_stream"],
+                    "topics": [
+                        {
+                            "name": "/left_camera/image",
+                            "image": True,
+                            "max_age_sec": 5.0,
+                            "min_rate_hz": 0.1,
+                        }
+                    ],
+                }
+            }
+        )
+
+        result = evaluator.evaluate(
+            "mvs",
+            ComponentSnapshot(
+                nodes={"/camera_stream"},
+                topics={
+                    "/left_camera/image": TopicSnapshot(
+                        last_time=9.5,
+                        rate_hz=10.0,
+                        width=1280,
+                        height=1024,
+                        encoding="bgr8",
+                        step=3840,
+                        data_size=3932160,
+                    )
+                },
+            ),
+            now=10.0,
+        )
+
+        self.assertEqual(result.status, "HEALTHY")
+        self.assertIn("1280x1024", result.detail)
+        self.assertIn("encoding=bgr8", result.detail)
+        self.assertIn("bytes=3932160", result.detail)
+
+    def test_empty_image_data_is_not_healthy(self):
+        evaluator = HealthEvaluator(
+            {
+                "mvs": {
+                    "critical": True,
+                    "nodes": ["/camera_stream"],
+                    "topics": [
+                        {
+                            "name": "/left_camera/image",
+                            "image": True,
+                            "max_age_sec": 5.0,
+                            "min_rate_hz": 0.1,
+                        }
+                    ],
+                }
+            }
+        )
+
+        result = evaluator.evaluate(
+            "mvs",
+            ComponentSnapshot(
+                nodes={"/camera_stream"},
+                topics={
+                    "/left_camera/image": TopicSnapshot(
+                        last_time=9.5,
+                        rate_hz=10.0,
+                        width=1280,
+                        height=1024,
+                        encoding="bgr8",
+                        step=3840,
+                        data_size=0,
+                    )
+                },
+            ),
+            now=10.0,
+        )
+
+        self.assertNotEqual(result.status, "HEALTHY")
+        self.assertIn(
+            "topic:/left_camera/image:image:empty", result.failed_checks
+        )
+
 
 class RobotHealthEvaluatorTest(unittest.TestCase):
     def setUp(self):

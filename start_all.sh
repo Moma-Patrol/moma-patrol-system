@@ -10,6 +10,7 @@ CONDA_SH="${CONDA_SH:-$HOME/miniconda3/etc/profile.d/conda.sh}"
 CONDA_ENV="${CONDA_ENV:-detection}"
 LOG_DIR="${LOG_DIR:-$HOME/diff_driver_log}"
 ROBOT_TYPE="${DOBOT_TYPE:-cr5}"
+SYSTEM_LIBFFI=$(ldconfig -p | awk '$1=="libffi.so.7" {print $NF; exit}')
 
 if [[ -n "${WORKSPACE:-}" ]]; then
   WORKSPACE="$(cd -- "${WORKSPACE}" && pwd)"
@@ -39,7 +40,6 @@ MONITOR_CTL="${WORKSPACE}/devel/lib/moma_system_monitor/monitor_ctl.py"
 HTTP_BRIDGE_SCRIPT="${PROJECT_DIR}/ros_http_bridge/ros_http_bridge/http_bridge_node.py"
 DETECT_SCRIPT="${PROJECT_DIR}/detect/detect/detect.py"
 PATROL_SCRIPT="${PROJECT_DIR}/patrol/patrol/patrol.py"
-MVS_CONFIG="${PROJECT_DIR}/3rd/mvs_ros_pkg/config/left_camera_trigger.yaml"
 
 echo "Script directory: ${SCRIPT_DIR}"
 echo "ROS workspace:    ${WORKSPACE}"
@@ -53,7 +53,7 @@ for script in "${HTTP_BRIDGE_SCRIPT}" "${DETECT_SCRIPT}" "${PATROL_SCRIPT}"; do
   chmod +x "${script}"
 done
 
-for required_file in "${WORKSPACE}/devel/setup.bash" "${MONITOR_CTL}" "${MVS_CONFIG}"; do
+for required_file in "${WORKSPACE}/devel/setup.bash" "${MONITOR_CTL}"; do
   if [[ ! -f "${required_file}" ]]; then
     echo "Required file not found: ${required_file}" >&2
     exit 1
@@ -110,7 +110,7 @@ tmux send-keys -t "${SESSION}:sensors.1" \
   "${ROS_SETUP} && roslaunch livox_ros_driver2 msg_MID360.launch" C-m
 tmux split-window -v -t "${SESSION}:sensors.1"
 tmux send-keys -t "${SESSION}:sensors.2" \
-  "${MVS_SETUP} && rosrun mvs_ros_pkg grabImgWithTrigger '${MVS_CONFIG}'" C-m
+  "${MVS_SETUP} && rosrun mvs camera_stream" C-m
 tmux select-layout -t "${SESSION}:sensors" tiled
 monitor_wait_stage sensors 90
 
@@ -125,7 +125,7 @@ monitor_begin_stage base_driver
 BASE_DRIVER_LOG="${LOG_DIR}/diff_driver_$(date +%Y%m%d_%H%M%S).log"
 tmux new-window -t "${SESSION}" -n base_driver
 tmux send-keys -t "${SESSION}:base_driver.0" \
-  "${ROS_SETUP} && roslaunch robot_driver diff_driver.launch --screen 2>&1 | tee '${BASE_DRIVER_LOG}'" C-m
+  "${ROS_SETUP} && export PATH="/home/shansu/moma_github_ws/devel/bin:/opt/ros/noetic/bin:/usr/bin:/bin:/usr/sbin:/sbin" && roslaunch robot_driver diff_driver.launch --screen 2>&1 | tee '${BASE_DRIVER_LOG}'" C-m
 monitor_wait_stage base_driver 60
 
 monitor_begin_stage navigation_robot
@@ -144,7 +144,7 @@ tmux send-keys -t "${SESSION}:application.0" \
   "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && rosrun ros_http_bridge http_bridge_node.py" C-m
 tmux split-window -h -t "${SESSION}:application.0"
 tmux send-keys -t "${SESSION}:application.1" \
-  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && rosrun detect detect.py" C-m
+  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && LD_PRELOAD="$SYSTEM_LIBFFI" rosrun detect detect.py" C-m
 tmux select-layout -t "${SESSION}:application" tiled
 monitor_wait_stage application 90
 

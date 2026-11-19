@@ -41,9 +41,13 @@ components:
   realsense:
     critical: true
     nodes: [/camera/realsense2_camera_manager, /camera/realsense2_camera]
+    metadata:
+      - "末端相机彩色话题: /camera/color/image_raw"
+      - "末端相机深度话题: /camera/depth/image_rect_raw"
+      - "相机身份校验: frame_id 必须包含 camera_color/camera_depth"
     topics:
-      - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1}
-      - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1}
+      - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_color}
+      - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_depth}
   livox:
     critical: true
     nodes: [/livox_lidar_publisher2]
@@ -51,36 +55,58 @@ components:
       - {name: /livox/lidar, type: livox_ros_driver2/CustomMsg, max_age_sec: 3.0, min_rate_hz: 0.1}
   mvs:
     critical: true
-    nodes: [/mvs_trigger, /mvs_camera_trigger]
-    any_node: true
+    nodes: [/camera_stream_node]
+    metadata:
+      - "MVS节点: rosrun mvs camera_stream"
+      - "MVS图像话题: /camera/image_raw"
+      - "图像检查: width/height/encoding/step/data"
     topics:
-      - {name: /left_camera/image, type: sensor_msgs/Image, max_age_sec: 5.0, min_rate_hz: 0.1}
+      - {name: /camera/image_raw, type: sensor_msgs/Image, image: true, max_age_sec: 5.0, min_rate_hz: 0.1}
   fast_lio:
     critical: true
     nodes: [/laserMapping]
+    metadata:
+      - "三维地图: $(find fast_lio)/PCD/scans.pcd"
+      - "二维地图: $(find fast_lio)/PCD/scans.yaml"
+      - "定位配置: $(find lm_bringup)/config/mid360_localize.yaml"
     topics:
       - {name: /Odometry, type: nav_msgs/Odometry, max_age_sec: 3.0, min_rate_hz: 0.1}
       - {name: /cloud_registered, type: sensor_msgs/PointCloud2, max_age_sec: 5.0, min_rate_hz: 0.1}
   global_localization:
     critical: true
     nodes: [/global_localization, /transform_fusion]
+    metadata:
+      - "初始化输入: /initialpose（一次性）"
+      - "定位结果: 持续刷新 map -> body TF"
   localization_tf:
     critical: true
     tf:
       - {parent: map, child: body, max_age_sec: 3.0}
+    metadata:
+      - "TF 约束: map -> body，必须持续刷新"
   initial_pose:
     critical: true
     topics:
       - {name: /initialpose, type: geometry_msgs/PoseWithCovarianceStamped, once: true}
+    metadata:
+      - "一次性检查: 必须收到至少一条 /initialpose"
   base_driver:
     critical: true
+    metadata:
+      - "底盘心跳: /odom"
+      - "断连判据: /odom 超时或频率不足"
     topics:
       - {name: /odom, type: nav_msgs/Odometry, max_age_sec: 3.0, min_rate_hz: 0.1}
   navigation:
     critical: true
     nodes: [/move_base, /project_body_to_map_2d]
+    actions: [/move_base]
+    metadata:
+      - "导航配置: moma_nav/launch/sentry_movebase.launch"
+      - "全局规划器: global_planner/GlobalPlanner"
+      - "局部规划器: teb_local_planner/TebLocalPlannerROS"
     topics:
-      - {name: /move_base/status, type: actionlib_msgs/GoalStatusArray, max_age_sec: 10.0, min_rate_hz: 0.01}
+      - {name: /move_base/status, type: actionlib_msgs/GoalStatusArray, max_age_sec: 10.0, min_rate_hz: 0.01, action_failure_statuses: [4, 5, 9], action_failure_max_age_sec: 300.0}
   robot:
     critical: true
     nodes: [/CRRobot, /cr5_robot, /cr10_robot]
@@ -106,16 +132,28 @@ components:
   http_bridge:
     critical: true
     nodes: [/http_ros_flask_node, /http_ros_worker_node]
+    metadata:
+      - "HTTP bridge: /api/robot/start"
+      - "HTTP bridge: /api/robot/terminate"
     services:
       - /robot/report/data
       - /robot/complete
   detector:
     critical: true
     nodes: [/detect_node]
+    metadata:
+      - "检测服务: /detectPic"
+      - "检测配置: detect/config/detect.yaml"
+      - "前置条件: 末端 RealSense 彩色/深度图已就绪"
+    topics:
+      - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_color}
+      - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_depth}
     services:
       - /detectPic
   patrol_dependencies:
     critical: true
     nodes: [/patrol_node]
+    metadata:
+      - "巡检控制接口: /robot/start"
     services:
       - /robot/start

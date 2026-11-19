@@ -30,12 +30,49 @@ class TopicRuntime:
     def __init__(self):
         self.last_time = 0.0
         self.timestamps = deque(maxlen=30)
+        self.frame_id = ""
+        self.width = 0
+        self.height = 0
+        self.encoding = ""
+        self.step = 0
+        self.data_size = 0
+        self.action_failure = ""
+        self.action_failure_time = 0.0
+        self.action_failure_signature = None
 
-    def record(self, now):
+    def record(self, now, message=None, failure_statuses=()):
         self.last_time = now
         self.timestamps.append(now)
+        header = getattr(message, "header", None)
+        if header is not None:
+            self.frame_id = str(getattr(header, "frame_id", ""))
+        if hasattr(message, "width"):
+            self.width = int(getattr(message, "width", 0) or 0)
+            self.height = int(getattr(message, "height", 0) or 0)
+            self.encoding = str(getattr(message, "encoding", "") or "")
+            self.step = int(getattr(message, "step", 0) or 0)
+            data = getattr(message, "data", None)
+            try:
+                self.data_size = len(data) if data is not None else 0
+            except TypeError:
+                self.data_size = 0
+        failures = []
+        for status in getattr(message, "status_list", []) or []:
+            status_code = int(getattr(status, "status", -1))
+            if status_code not in failure_statuses:
+                continue
+            goal_id = getattr(getattr(status, "goal_id", None), "id", "")
+            status_text = str(getattr(status, "text", "") or "").strip()
+            failures.append((str(goal_id), status_code, status_text))
+        if failures:
+            signature = tuple(failures)
+            if signature != self.action_failure_signature:
+                goal_id, status_code, status_text = failures[-1]
+                self.action_failure = status_text or "status_{}".format(status_code)
+                self.action_failure_time = float(now)
+                self.action_failure_signature = signature
 
-    def snapshot(self):
+    def snapshot(self, now=None):
         from moma_system_monitor.health import TopicSnapshot
 
         rate_hz = 0.0
@@ -43,7 +80,21 @@ class TopicRuntime:
             elapsed = self.timestamps[-1] - self.timestamps[0]
             if elapsed > 0.0:
                 rate_hz = float(len(self.timestamps) - 1) / elapsed
-        return TopicSnapshot(last_time=self.last_time, rate_hz=rate_hz)
+        action_failure_age = 0.0
+        if now is not None and self.action_failure_time > 0.0:
+            action_failure_age = max(0.0, float(now) - self.action_failure_time)
+        return TopicSnapshot(
+            last_time=self.last_time,
+            rate_hz=rate_hz,
+            frame_id=self.frame_id,
+            width=self.width,
+            height=self.height,
+            encoding=self.encoding,
+            step=self.step,
+            data_size=self.data_size,
+            action_failure=self.action_failure,
+            action_failure_age=action_failure_age,
+        )
 
 
 class RobotRuntime:
@@ -125,6 +176,7 @@ class SystemMonitor:
         self.condition = threading.Condition()
         self.stage_started_ros_time = rospy.Time(0)
         self.topic_runtime = {}
+        self.topic_definitions = {}
         self.subscribers = []
         self.robot_runtime = RobotRuntime()
         self.robot_status_topic = ""
@@ -166,6 +218,7 @@ class SystemMonitor:
                 if name in self.topic_runtime:
                     continue
                 self.topic_runtime[name] = TopicRuntime()
+                self.topic_definitions[name] = topic
                 message_class = roslib.message.get_message_class(topic.get("type", ""))
                 if message_class is None:
                     rospy.logwarn("Cannot resolve configured message type for %s", name)
@@ -296,7 +349,16 @@ class SystemMonitor:
     def _topic_callback(self, message, topic_name):
         now = time.monotonic()
         with self.condition:
-            self.topic_runtime[topic_name].record(now)
+            definition = self.topic_definitions.get(topic_name, {})
+            failure_statuses = tuple(
+                int(status)
+                for status in definition.get("action_failure_statuses", [])
+            )
+            self.topic_runtime[topic_name].record(
+                now,
+                message=message,
+                failure_statuses=failure_statuses,
+            )
             self.condition.notify_all()
 
     def _read_graph(self):
@@ -327,7 +389,7 @@ class SystemMonitor:
         snapshots = {}
         for name, definition in self.config.get("components", {}).items():
             topic_snapshots = {
-                topic["name"]: self.topic_runtime[topic["name"]].snapshot()
+                topic["name"]: self.topic_runtime[topic["name"]].snapshot(time.monotonic())
                 for topic in definition.get("topics", [])
                 if topic["name"] in self.topic_runtime
             }
@@ -473,6 +535,7 @@ class SystemMonitor:
                 message.last_update = rospy.Time(0)
             message.message_age = result.message_age
             message.observed_rate = result.observed_rate
+            message.metadata = list(result.metadata)
             messages.append(message)
         return messages
 
