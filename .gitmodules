@@ -53,8 +53,8 @@
 	path = demonstrate
 	url = https://github.com/Moma-Patrol/demonstrate.git
 	branch = main
-[submodule "detect"]
-	path = detect
+[submodule "detect_http"]
+	path = detect_http
 	url = git@github.com:Moma-Patrol/detect_http.git
 	branch = main
 [submodule "moma_perception"]
