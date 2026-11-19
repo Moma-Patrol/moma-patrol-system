@@ -34,9 +34,3 @@ def test_terminal_states_have_dedicated_audio_files():
     assert config["ready_file"] != config["failed_file"]
     assert (AUDIO_DIR / config["ready_file"]).is_file()
     assert (AUDIO_DIR / config["failed_file"]).is_file()
-
-
-def test_announcement_window_has_playback_startup_margin():
-    config = yaml.safe_load(CONFIG.read_text())
-
-    assert config["announce_duration_sec"] >= 6.5
