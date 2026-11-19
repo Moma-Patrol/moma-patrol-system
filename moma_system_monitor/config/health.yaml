@@ -55,13 +55,13 @@ components:
       - {name: /livox/lidar, type: livox_ros_driver2/CustomMsg, max_age_sec: 3.0, min_rate_hz: 0.1}
   mvs:
     critical: true
-    nodes: [/camera_stream]
+    nodes: [/camera_stream_node]
     metadata:
       - "MVS节点: rosrun mvs camera_stream"
-      - "MVS图像话题: /left_camera/image"
+      - "MVS图像话题: /camera/image_raw"
       - "图像检查: width/height/encoding/step/data"
     topics:
-      - {name: /left_camera/image, type: sensor_msgs/Image, image: true, max_age_sec: 5.0, min_rate_hz: 0.1}
+      - {name: /camera/image_raw, type: sensor_msgs/Image, image: true, max_age_sec: 5.0, min_rate_hz: 0.1}
   fast_lio:
     critical: true
     nodes: [/laserMapping]
@@ -155,7 +155,5 @@ components:
     nodes: [/patrol_node]
     metadata:
       - "巡检控制接口: /robot/start"
-      - "巡检控制接口: /robot/terminate"
     services:
       - /robot/start
-      - /robot/terminate
