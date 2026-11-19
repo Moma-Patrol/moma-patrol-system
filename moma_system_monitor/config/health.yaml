@@ -140,16 +140,20 @@ components:
       - /robot/complete
   detector:
     critical: true
-    nodes: [/detect_node]
     metadata:
-      - "检测服务: /detectPic"
-      - "检测配置: detect/config/detect.yaml"
+      - "检测健康接口: GET http://127.0.0.1:8080/health"
+      - "检测接口: POST http://127.0.0.1:8080/detect"
       - "前置条件: 末端 RealSense 彩色/深度图已就绪"
+    http_checks:
+      - name: detect_health
+        url: http://127.0.0.1:8080/health
+        timeout_sec: 2.0
+        expected_status: 200
+        json_field: code
+        expected_value: "0"
     topics:
       - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_color}
       - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_depth}
-    services:
-      - /detectPic
   patrol_dependencies:
     critical: true
     nodes: [/patrol_node]

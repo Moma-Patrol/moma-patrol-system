@@ -362,7 +362,7 @@ class SystemMonitor:
             self.condition.notify_all()
 
     def _read_graph(self):
-        from moma_system_monitor.health import ComponentSnapshot
+        from moma_system_monitor.health import ComponentSnapshot, probe_http
 
         self._start_robot_probe()
         try:
@@ -393,6 +393,13 @@ class SystemMonitor:
                 for topic in definition.get("topics", [])
                 if topic["name"] in self.topic_runtime
             }
+            http_snapshots = {}
+            for check in definition.get("http_checks", []):
+                check_name = str(check.get("name") or check.get("url") or "unnamed")
+                http_snapshots[check_name] = probe_http(
+                    check.get("url", ""),
+                    check.get("timeout_sec", 2.0),
+                )
             actions = {
                 action
                 for action in definition.get("actions", [])
@@ -426,6 +433,7 @@ class SystemMonitor:
                 actions=actions,
                 tfs=tfs,
                 tf_last_times=tf_last_times,
+                http=http_snapshots,
                 robot=self.robot_runtime.snapshot() if name == "robot" else None,
             )
         return snapshots

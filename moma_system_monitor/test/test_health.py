@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import unittest
 
@@ -8,8 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from moma_system_monitor.health import (  # noqa: E402
     ComponentSnapshot,
     HealthEvaluator,
+    HttpSnapshot,
     RobotSnapshot,
     TopicSnapshot,
+    probe_http,
     should_auto_enable_robot,
 )
 
@@ -104,6 +108,135 @@ class HealthEvaluatorTest(unittest.TestCase):
 
         self.assertEqual(result.status, "FAILED")
         self.assertEqual(result.failed_checks, ["ros_master:unavailable"])
+
+    def test_http_health_with_expected_json_code_is_healthy(self):
+        evaluator = HealthEvaluator(
+            {
+                "detector": {
+                    "critical": True,
+                    "http_checks": [
+                        {
+                            "name": "detect_health",
+                            "url": "http://127.0.0.1:8080/health",
+                            "expected_status": 200,
+                            "json_field": "code",
+                            "expected_value": "0",
+                        }
+                    ],
+                }
+            }
+        )
+
+        result = evaluator.evaluate(
+            "detector",
+            ComponentSnapshot(
+                http={
+                    "detect_health": HttpSnapshot(
+                        reachable=True,
+                        status_code=200,
+                        payload={"code": "0"},
+                    )
+                }
+            ),
+            now=10.0,
+        )
+
+        self.assertEqual(result.status, "HEALTHY")
+        self.assertEqual(result.failed_checks, [])
+
+    def test_http_health_reports_json_code_failure(self):
+        evaluator = HealthEvaluator(
+            {
+                "detector": {
+                    "critical": True,
+                    "http_checks": [
+                        {
+                            "name": "detect_health",
+                            "url": "http://127.0.0.1:8080/health",
+                            "json_field": "code",
+                            "expected_value": "0",
+                        }
+                    ],
+                }
+            }
+        )
+
+        result = evaluator.evaluate(
+            "detector",
+            ComponentSnapshot(
+                http={
+                    "detect_health": HttpSnapshot(
+                        reachable=True,
+                        status_code=200,
+                        payload={"code": "1"},
+                    )
+                }
+            ),
+            now=10.0,
+        )
+
+        self.assertEqual(result.status, "FAILED")
+        self.assertIn("http:detect_health:code:expected=0:actual=1", result.failed_checks)
+
+    def test_http_health_reports_unreachable_endpoint(self):
+        evaluator = HealthEvaluator(
+            {
+                "detector": {
+                    "critical": True,
+                    "http_checks": [
+                        {
+                            "name": "detect_health",
+                            "url": "http://127.0.0.1:8080/health",
+                        }
+                    ],
+                }
+            }
+        )
+
+        result = evaluator.evaluate(
+            "detector",
+            ComponentSnapshot(
+                http={
+                    "detect_health": HttpSnapshot(
+                        reachable=False,
+                        error="connection refused",
+                    )
+                }
+            ),
+            now=10.0,
+        )
+
+        self.assertEqual(result.status, "FAILED")
+        self.assertIn("http:detect_health:unreachable", result.failed_checks)
+
+    def test_probe_http_decodes_health_payload(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"code":"0"}')
+
+            def log_message(self, *_args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.daemon = True
+        thread.start()
+        try:
+            snapshot = probe_http(
+                "http://127.0.0.1:{}/health".format(server.server_port),
+                timeout_sec=1.0,
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=2.0)
+            server.server_close()
+
+        self.assertTrue(snapshot.reachable)
+        self.assertEqual(snapshot.status_code, 200)
+        self.assertEqual(snapshot.payload, {"code": "0"})
 
     def test_stale_tf_is_not_healthy_even_when_transform_is_cached(self):
         evaluator = HealthEvaluator(
