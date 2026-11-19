@@ -39,4 +39,4 @@ def test_terminal_states_have_dedicated_audio_files():
 def test_announcement_window_has_playback_startup_margin():
     config = yaml.safe_load(CONFIG.read_text())
 
-    assert config["announce_duration_sec"] >= 4.5
+    assert config["announce_duration_sec"] >= 6.5

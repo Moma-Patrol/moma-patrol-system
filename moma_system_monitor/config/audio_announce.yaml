@@ -1,6 +1,6 @@
 # The audio package exposes looping playback. audio_announce starts one
 # announcement and stops it after the longest generated clip has finished.
-announce_duration_sec: 4.5
+announce_duration_sec: 6.5
 stage_files:
   environment: startup_environment.mp3
   sensors: startup_sensors.mp3
