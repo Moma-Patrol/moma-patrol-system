@@ -1,14 +1,14 @@
-# The audio package currently exposes looping playback. audio_announce starts
-# one short loop and stops it after announce_duration_sec.
-announce_duration_sec: 1.0
+# The audio package exposes looping playback. audio_announce starts one
+# announcement and stops it after the longest generated clip has finished.
+announce_duration_sec: 3.6
 stage_files:
-  environment: robot_safety_notice_beeps_05s.mp3
-  sensors: robot_safety_notice_beeps_05s.mp3
-  localization: robot_safety_notice_beeps_05s.mp3
-  base_driver: robot_safety_notice_beeps_05s.mp3
-  navigation_robot: robot_safety_notice_beeps_05s.mp3
-  application: robot_safety_notice_beeps_05s.mp3
-  patrol: robot_safety_notice_beeps_05s.mp3
-  complete: robot_safety_notice_beeps_05s.mp3
-ready_file: robot_safety_notice_beeps_05s.mp3
-failed_file: robot_safety_notice_beeps_05s.mp3
+  environment: startup_environment.mp3
+  sensors: startup_sensors.mp3
+  localization: startup_localization.mp3
+  base_driver: startup_base_driver.mp3
+  navigation_robot: startup_navigation_robot.mp3
+  application: startup_application.mp3
+  patrol: startup_patrol.mp3
+  complete: startup_complete.mp3
+ready_file: startup_complete.mp3
+failed_file: startup_failed.mp3
