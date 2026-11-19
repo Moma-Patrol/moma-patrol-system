@@ -155,7 +155,7 @@ components:
       - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_color}
       - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_depth}
   patrol_dependencies:
-    critical: true
+    critical: false
     nodes: [/patrol_node]
     metadata:
       - "巡检控制接口: /robot/start"

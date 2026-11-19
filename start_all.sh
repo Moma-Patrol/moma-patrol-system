@@ -38,14 +38,14 @@ MVS_SETUP="${ROS_SETUP} && export LD_PRELOAD= && export LD_LIBRARY_PATH='${WORKS
 MONITOR_CTL="${WORKSPACE}/devel/lib/moma_system_monitor/monitor_ctl.py"
 
 HTTP_BRIDGE_SCRIPT="${PROJECT_DIR}/ros_http_bridge/ros_http_bridge/http_bridge_node.py"
-DETECT_SCRIPT="${PROJECT_DIR}/detect/detect/detect.py"
+DETECT_HTTP_URL="${DETECT_HTTP_URL:-http://127.0.0.1:8080}"
 PATROL_SCRIPT="${PROJECT_DIR}/patrol/patrol/patrol.py"
 
 echo "Script directory: ${SCRIPT_DIR}"
 echo "ROS workspace:    ${WORKSPACE}"
 echo "Project directory: ${PROJECT_DIR}"
 
-for script in "${HTTP_BRIDGE_SCRIPT}" "${DETECT_SCRIPT}" "${PATROL_SCRIPT}"; do
+for script in "${HTTP_BRIDGE_SCRIPT}" "${PATROL_SCRIPT}"; do
   if [[ ! -f "${script}" ]]; then
     echo "Python script not found: ${script}" >&2
     exit 1
@@ -144,14 +144,14 @@ tmux send-keys -t "${SESSION}:application.0" \
   "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && rosrun ros_http_bridge http_bridge_node.py" C-m
 tmux split-window -h -t "${SESSION}:application.0"
 tmux send-keys -t "${SESSION}:application.1" \
-  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && LD_PRELOAD="$SYSTEM_LIBFFI" rosrun detect detect.py" C-m
+  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}/detect_http' && python -m uvicorn detect_http.app:app --host 0.0.0.0 --port 8080" C-m
 tmux select-layout -t "${SESSION}:application" tiled
 monitor_wait_stage application 90
 
 monitor_begin_stage patrol
 tmux new-window -t "${SESSION}" -n patrol
 tmux send-keys -t "${SESSION}:patrol.0" \
-  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && roslaunch patrol patrol.launch" C-m
+  "${ROS_SETUP} && conda deactivate && cd '${PROJECT_DIR}' && roslaunch patrol patrol.launch" C-m
 monitor_wait_stage patrol 60
 
 monitor_begin_stage complete
