@@ -1,5 +1,8 @@
 """ROS-independent component health evaluation."""
 
+import json
+from urllib import error as urllib_error
+from urllib import request as urllib_request
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, Optional, Set, Tuple
 
@@ -32,6 +35,14 @@ class RobotSnapshot:
     error_error: str = ""
 
 
+@dataclass(frozen=True)
+class HttpSnapshot:
+    reachable: bool = False
+    status_code: int = 0
+    payload: object = None
+    error: str = ""
+
+
 @dataclass
 class ComponentSnapshot:
     master_available: bool = True
@@ -41,6 +52,7 @@ class ComponentSnapshot:
     actions: Set[str] = field(default_factory=set)
     tfs: Set[Tuple[str, str]] = field(default_factory=set)
     tf_last_times: Dict[Tuple[str, str], float] = field(default_factory=dict)
+    http: Dict[str, HttpSnapshot] = field(default_factory=dict)
     robot: Optional[RobotSnapshot] = None
 
 
@@ -55,6 +67,43 @@ class HealthResult:
     message_age: float = 0.0
     observed_rate: float = 0.0
     metadata: list = field(default_factory=list)
+
+
+def probe_http(url, timeout_sec=2.0):
+    """Fetch a JSON health endpoint without raising transport exceptions."""
+
+    request = urllib_request.Request(
+        url,
+        headers={"Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib_request.urlopen(request, timeout=float(timeout_sec)) as response:
+            raw_payload = response.read().decode("utf-8")
+            try:
+                payload = json.loads(raw_payload)
+            except (TypeError, ValueError):
+                payload = None
+            return HttpSnapshot(
+                reachable=True,
+                status_code=int(response.status),
+                payload=payload,
+            )
+    except urllib_error.HTTPError as exc:
+        payload = None
+        try:
+            raw_payload = exc.read().decode("utf-8")
+            payload = json.loads(raw_payload)
+        except (TypeError, ValueError, OSError):
+            pass
+        return HttpSnapshot(
+            reachable=True,
+            status_code=int(exc.code),
+            payload=payload,
+            error=str(exc),
+        )
+    except (urllib_error.URLError, OSError, ValueError) as exc:
+        return HttpSnapshot(reachable=False, error=str(exc))
 
 
 def should_auto_enable_robot(
@@ -197,6 +246,38 @@ class HealthEvaluator:
         for action in definition.get("actions", []):
             if action not in snapshot.actions:
                 failures.append("action:{}:missing".format(action))
+
+        for check in definition.get("http_checks", []):
+            check_name = str(check.get("name") or check.get("url") or "unnamed")
+            observation = snapshot.http.get(check_name)
+            if observation is None or not observation.reachable:
+                failures.append("http:{}:unreachable".format(check_name))
+                continue
+
+            expected_status = check.get("expected_status")
+            if expected_status is not None and observation.status_code != int(expected_status):
+                failures.append(
+                    "http:{}:status:expected={}:actual={}".format(
+                        check_name,
+                        expected_status,
+                        observation.status_code,
+                    )
+                )
+
+            json_field = check.get("json_field")
+            if json_field:
+                payload = observation.payload
+                actual = payload.get(json_field) if isinstance(payload, dict) else None
+                expected_value = check.get("expected_value")
+                if str(actual) != str(expected_value):
+                    failures.append(
+                        "http:{}:{}:expected={}:actual={}".format(
+                            check_name,
+                            json_field,
+                            expected_value,
+                            actual,
+                        )
+                    )
 
         for tf in definition.get("tf", []):
             pair = (tf["parent"], tf["child"])

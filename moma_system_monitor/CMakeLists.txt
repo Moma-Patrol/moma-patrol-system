@@ -8,6 +8,7 @@ find_package(catkin REQUIRED COMPONENTS
   message_generation
   nav_msgs
   rospy
+  robot_audio_player
   sensor_msgs
   std_msgs
   std_srvs
@@ -42,6 +43,7 @@ catkin_package(
     message_runtime
     nav_msgs
     rospy
+    robot_audio_player
     sensor_msgs
     std_msgs
     std_srvs
@@ -52,6 +54,7 @@ catkin_install_python(PROGRAMS
   scripts/system_monitor_node.py
   scripts/monitor_ctl.py
   scripts/console_monitor.py
+  scripts/audio_announce.py
   test/fake_health_components.py
   test/test_monitor_rostest.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

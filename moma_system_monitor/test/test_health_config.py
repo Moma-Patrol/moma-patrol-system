@@ -26,11 +26,11 @@ class HealthConfigTest(unittest.TestCase):
 
     def test_mvs_health_monitors_camera_stream_and_image_topic(self):
         mvs = self.config["components"]["mvs"]
-        self.assertEqual(mvs["nodes"], ["/camera_stream"])
+        self.assertEqual(mvs["nodes"], ["/camera_stream_node"])
         image_topic = next(
             topic
             for topic in mvs["topics"]
-            if topic["name"] == "/left_camera/image"
+            if topic["name"] == "/camera/image_raw"
         )
         self.assertEqual(image_topic["type"], "sensor_msgs/Image")
         self.assertTrue(image_topic["image"])
@@ -63,6 +63,17 @@ class HealthConfigTest(unittest.TestCase):
         self.assertNotIn("/dobot_v4_bringup/srv/ServoJ", robot["services"])
         self.assertTrue(robot["robot_status"]["auto_enable"])
         self.assertEqual(robot["robot_status"]["allowed_modes"], [5, 7, 8])
+
+    def test_detector_uses_http_health_instead_of_legacy_ros_service(self):
+        detector = self.config["components"]["detector"]
+        self.assertNotIn("/detect_node", detector.get("nodes", []))
+        self.assertNotIn("/detectPic", detector.get("services", []))
+        checks = detector["http_checks"]
+        health = next(check for check in checks if check["name"] == "detect_health")
+        self.assertEqual(health["url"], "http://127.0.0.1:8080/health")
+        self.assertEqual(health["expected_status"], 200)
+        self.assertEqual(health["json_field"], "code")
+        self.assertEqual(str(health["expected_value"]), "0")
 
     def test_localization_requires_fresh_map_to_body_tf_and_initial_pose_once(self):
         localization_stage = next(

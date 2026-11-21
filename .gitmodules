@@ -53,9 +53,9 @@
 	path = demonstrate
 	url = https://github.com/Moma-Patrol/demonstrate.git
 	branch = main
-[submodule "detect"]
-	path = detect
-	url = https://github.com/Moma-Patrol/detect.git
+[submodule "detect_http"]
+	path = detect_http
+	url = git@github.com:Moma-Patrol/detect_http.git
 	branch = main
 [submodule "moma_perception"]
 	path = moma_perception
@@ -66,3 +66,6 @@
 [submodule "3rd/mvs"]
 	path = 3rd/mvs
 	url = https://github.com/Moma-Patrol/mvs.git
+[submodule "robot_audio_player"]
+	path = robot_audio_player
+	url = git@github.com:Moma-Patrol/robot_audio_player.git

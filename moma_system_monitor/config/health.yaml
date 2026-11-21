@@ -7,27 +7,27 @@ stages:
     components: [ros_master]
   - id: sensors
     name: 传感器启动
-    timeout_sec: 90.0
+    timeout_sec: 30
     components: [realsense, livox, mvs]
   - id: localization
     name: 定位系统启动
-    timeout_sec: 120.0
+    timeout_sec: 60
     components: [fast_lio, global_localization, localization_tf, initial_pose]
   - id: base_driver
     name: 移动底盘启动
-    timeout_sec: 60.0
+    timeout_sec: 30
     components: [base_driver]
   - id: navigation_robot
     name: 导航与机械臂启动
-    timeout_sec: 90.0
+    timeout_sec: 30
     components: [navigation, robot]
   - id: application
     name: 应用节点启动
-    timeout_sec: 90.0
+    timeout_sec: 60
     components: [http_bridge, detector]
   - id: patrol
     name: 巡检节点启动
-    timeout_sec: 60.0
+    timeout_sec: 10
     components: [patrol_dependencies]
   - id: complete
     name: 系统就绪
@@ -39,7 +39,7 @@ components:
     critical: true
     nodes: []
   realsense:
-    critical: true
+    critical: false
     nodes: [/camera/realsense2_camera_manager, /camera/realsense2_camera]
     metadata:
       - "末端相机彩色话题: /camera/color/image_raw"
@@ -140,18 +140,22 @@ components:
       - /robot/complete
   detector:
     critical: true
-    nodes: [/detect_node]
     metadata:
-      - "检测服务: /detectPic"
-      - "检测配置: detect/config/detect.yaml"
-      - "前置条件: 末端 RealSense 彩色/深度图已就绪"
+      - "检测健康接口: GET http://127.0.0.1:8080/health"
+      - "检测接口: POST http://127.0.0.1:8080/detect"
+      - "前置条件: mvs相机已就绪"
+    http_checks:
+      - name: detect_health
+        url: http://127.0.0.1:8080/health
+        timeout_sec: 2.0
+        expected_status: 200
+        json_field: code
+        expected_value: "0"
     topics:
-      - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_color}
-      - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_depth}
-    services:
-      - /detectPic
+      - {name: /camera/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: ''}
+      # - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_depth}
   patrol_dependencies:
-    critical: true
+    critical: false
     nodes: [/patrol_node]
     metadata:
       - "巡检控制接口: /robot/start"
