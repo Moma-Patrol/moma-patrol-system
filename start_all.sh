@@ -154,7 +154,8 @@ tmux send-keys -t "${SESSION}:application.0" \
   "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && rosrun ros_http_bridge http_bridge_node.py" C-m
 tmux split-window -h -t "${SESSION}:application.0"
 tmux send-keys -t "${SESSION}:application.1" \
-  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}/detect_http' && python -m uvicorn detect_http.app:app --host 0.0.0.0 --port 8080" C-m
+  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}/detect_http' && export SKIP_REPORT_DATA='false' &&
+python -m uvicorn detect_http.app:app --host 0.0.0.0 --port 8080 --log-level warning" C-m
 tmux select-layout -t "${SESSION}:application" tiled
 monitor_wait_stage application 90
 
