@@ -40,7 +40,7 @@
 [submodule "patrol"]
 	path = patrol
 	url = https://github.com/Moma-Patrol/patrol.git
-	branch = detect_http_combine
+	branch = master
 [submodule "ros_http_bridge"]
 	path = ros_http_bridge
 	url = https://github.com/Moma-Patrol/ros_http_bridge.git
