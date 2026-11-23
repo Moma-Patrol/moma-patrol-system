@@ -66,8 +66,8 @@ components:
     critical: true
     nodes: [/laserMapping]
     metadata:
-      - "三维地图: $(find fast_lio)/PCD/scans.pcd"
-      - "二维地图: $(find fast_lio)/PCD/scans.yaml"
+      - "三维地图: $(find fast_lio)/PCD/scans_bogie_fac.pcd"
+      - "二维地图: $(find fast_lio)/PCD/scans_bogie_fac.yaml"
       - "定位配置: $(find lm_bringup)/config/mid360_localize.yaml"
     topics:
       - {name: /Odometry, type: nav_msgs/Odometry, max_age_sec: 3.0, min_rate_hz: 0.1}
