@@ -85,7 +85,7 @@ class RuntimeAudioNode:
     def poll_network(self, _event):
         try:
             state = network_connected(self.config.get("network_interface", "wlp3s0"),
-                                      required_ssid=self.config.get("required_ssid", "jxxt"))
+                                      required_ssid=self.config.get("required_ssid", "JXXT"))
             if state is None:
                 rospy.logwarn_throttle(30, "Cannot read upload network interface state")
             with self.lock:

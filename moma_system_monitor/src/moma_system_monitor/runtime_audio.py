@@ -5,7 +5,7 @@ import time
 import uuid
 
 
-def network_connected(interface, required_ssid="jxxt", runner=subprocess.run):
+def network_connected(interface, required_ssid="JXXT", runner=subprocess.run):
     """Require the exact active Wi-Fi SSID, a connected device and valid IPv4."""
     if not isinstance(required_ssid, str) or not required_ssid:
         return False
@@ -16,7 +16,7 @@ def network_connected(interface, required_ssid="jxxt", runner=subprocess.run):
     if wifi.returncode:
         return None
     active = [line[2:] for line in wifi.stdout.splitlines() if line.startswith("*:")]
-    # SSID 区分大小写；jxxt-guest、JXXT、其他热点都不视为目标网络。
+    # SSID 区分大小写；JXXT-guest、JXXT、其他热点都不视为目标网络。
     if active != [required_ssid]:
         return False
     result = runner(["nmcli", "-g", "GENERAL.STATE,IP4.ADDRESS", "device", "show", interface],
@@ -38,7 +38,7 @@ def network_connected(interface, required_ssid="jxxt", runner=subprocess.run):
     return False
 
 
-def upload_network_ready(connected, checked_at, interface, required_ssid="jxxt",
+def upload_network_ready(connected, checked_at, interface, required_ssid="JXXT",
                          max_age=6, clock=time.monotonic, probe=None):
     """Fail closed on missing/stale readiness and recheck SSID before each POST."""
     if connected is not True or checked_at is None:

@@ -131,16 +131,16 @@ C. 上传队列与完成播报
 D. 网络、缓存和恢复补传
 网络接口配置：
   /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/config/runtime_audio.yaml
-默认监控 wlp3s0，2 秒检查一次，连续两次确认状态变化。只认可实际 SSID 严格等于小写 jxxt（区分大小写），其他网络一律不就绪。
-同时检查目标 Wi-Fi 的实际 SSID=jxxt、连接状态及有效 IPv4；有线机器人内网、其他热点及 Mihomo 虚拟网卡都不能代替。
+默认监控 wlp3s0，2 秒检查一次，连续两次确认状态变化。只认可实际 SSID 严格等于小写 JXXT（区分大小写），其他网络一律不就绪。
+同时检查目标 Wi-Fi 的实际 SSID=JXXT、连接状态及有效 IPv4；有线机器人内网、其他热点及 Mihomo 虚拟网卡都不能代替。
 网络连接正常但上报服务不可达时，上传会失败重试，不会错误声称系统网卡断开。
 
-1. 连接小写 jxxt 并取得有效 IP、连续确认后，播一次“已连接 JXXT 网络”。
-2. 无待传图片时离开 jxxt（包括切到其他热点），应播“JXXT 网络未连接”。
-3. 有待传图片时离开 jxxt，应播“JXXT 网络未连接，图像数据已在本地缓存”，图片继续保留。
+1. 连接小写 JXXT 并取得有效 IP、连续确认后，播一次“已连接 JXXT 网络”。
+2. 无待传图片时离开 JXXT（包括切到其他热点），应播“JXXT 网络未连接”。
+3. 有待传图片时离开 JXXT，应播“JXXT 网络未连接，图像数据已在本地缓存”，图片继续保留。
 4. 断网后才生成待传图片，也应补播一次缓存提示。
-5. 重新连接 jxxt，有积压且实际开始补传后，播一次“已重新连接 JXXT 网络，缓存数据恢复上传”。
-6. 重新连接 jxxt 但没有积压，播目标网络连接成功，不播补传。
+5. 重新连接 JXXT，有积压且实际开始补传后，播一次“已重新连接 JXXT 网络，缓存数据恢复上传”。
+6. 重新连接 JXXT 但没有积压，播目标网络连接成功，不播补传。
 7. 短时间抖动不应连续刷屏播报。
 网络断连操作请在机器人本机终端或能保留的有线控制连接上进行，恢复同一网卡后继续查看状态。
 查看状态：
@@ -221,18 +221,18 @@ PY
 本次代码修改未自动清理正在运行服务的数据，也未自动重启正式服务；重启加载新版本后启用上述清理策略。
 
 
-七、补充：网络只允许实际 SSID 为 jxxt（2026-11-24）
+七、补充：网络只允许实际 SSID 为 JXXT（2026-11-24）
 
 允许条件：
-  - 监测网卡 wlp3s0 正在关联的实际 Wi-Fi SSID 必须严格等于 jxxt。
-  - SSID 区分大小写：JXXT、jxxt-guest、my-jxxt、其他热点均不通过。
-  - 连接配置的显示名称叫 jxxt 不算，必须是实际 Wi-Fi SSID。
+  - 监测网卡 wlp3s0 正在关联的实际 Wi-Fi SSID 必须严格等于 JXXT。
+  - SSID 区分大小写：JXXT、JXXT-guest、my-JXXT、其他热点均不通过。
+  - 连接配置的显示名称叫 JXXT 不算，必须是实际 Wi-Fi SSID。
   - 同时需要 NetworkManager 状态 connected 和有效 IPv4 地址。
 
 配置：
   /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/config/runtime_audio.yaml
   network_interface: wlp3s0
-  required_ssid: jxxt
+  required_ssid: JXXT
 
 上传门控：
   - 启动时、未收到网络确认、确认过期（超过 6 秒）或读取网络失败时，暂停上传。
@@ -245,7 +245,7 @@ PY
 只读查看实际 SSID（不主动扫描、不切换网络）：
   nmcli -t -f IN-USE,SSID device wifi list ifname wlp3s0 --rescan no
 预期允许的当前网络行：
-  *:jxxt
+  *:JXXT
 
 自动化检查：
   python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/test_runtime_audio.py
@@ -255,14 +255,14 @@ PY
   python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/voice_integration_check.py
 预期六行 PASS，新增：
   PASS: wrong SSID blocks uploads even with a true cached network flag
-该集成测试在独立进程中用临时标记模拟“已经验证 jxxt”，正式代码没有绕过 SSID 校验的配置开关。
+该集成测试在独立进程中用临时标记模拟“已经验证 JXXT”，正式代码没有绕过 SSID 校验的配置开关。
 
 实机验收：
 1. 按第三节在空闲时加载新版服务；本次没有自动切换机器人网络，也没有自动重启正式服务。
 2. 连接其他热点（即使可以联网、有 IP），network_state 应为 false；不得播目标网络连接成功，pending 图片保留。
-3. 连接实际小写 jxxt，取得有效 IPv4 并稳定确认后，network_state 才能变为 true，开始后台上传。
-4. 有积压时，从 jxxt 切到其他热点，应暂停新请求；重新回到 jxxt 后继续补传。
-5. 测试时将热点改成 JXXT 或 jxxt-guest，应仍然保持 false。按用户本次指定的大小写配置，只有 jxxt 通过。
+3. 连接实际小写 JXXT，取得有效 IPv4 并稳定确认后，network_state 才能变为 true，开始后台上传。
+4. 有积压时，从 JXXT 切到其他热点，应暂停新请求；重新回到 JXXT 后继续补传。
+5. 测试时将热点改成 JXXT 或 JXXT-guest，应仍然保持 false。按用户本次指定的大小写配置，只有 JXXT 通过。
 6. 在本机终端或有线控制连接上完成切网测试，避免丢失当前 Wi-Fi SSH 会话。
 
-四段网络语音已明确指向 JXXT；语音字母的写法不改变严格匹配小写 jxxt 的配置。
+四段网络语音已明确指向 JXXT；语音字母的写法不改变严格匹配小写 JXXT 的配置。

@@ -116,7 +116,7 @@ rospy.spin()
             detection_python = Path.home() / "miniconda3/envs/detection/bin/python"
             if detection_python.is_file():
                 bridge_python = str(detection_python)
-        ssid_file = scratch / "allow-jxxt"
+        ssid_file = scratch / "allow-JXXT"
         ssid_file.write_text("another-network")
         uploader_script = scratch / "isolated_uploader.py"
         uploader_script.write_text(
@@ -176,7 +176,7 @@ rospy.spin()
         assert calls == [], "Unverified SSID bypassed the uploader guard"
         assert store.status()["pending"] == 2
         print("PASS: wrong SSID blocks uploads even with a true cached network flag")
-        (scratch / "allow-jxxt").write_text("jxxt")
+        (scratch / "allow-JXXT").write_text("JXXT")
         net.publish(Bool(data=True))
         wait_for(lambda: store.status()["unfinished"] == 0, "Upload queue did not drain", seconds=15)
         wait_for(lambda: "upload_completed.mp3" in played(), "Upload-completed voice missing")

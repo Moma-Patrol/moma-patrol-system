@@ -1,7 +1,7 @@
 # 上报用物理网卡；不使用机器人内网有线网卡或 Mihomo 虚拟网卡代替。
 network_interface: wlp3s0
 # 只认可实际 SSID，严格区分大小写，不匹配连接配置名称或子串。
-required_ssid: jxxt
+required_ssid: JXXT
 network_poll_seconds: 2.0
 network_stable_samples: 2
 joy_topic: /joy_teleop/joy

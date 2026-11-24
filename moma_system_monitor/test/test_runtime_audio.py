@@ -118,7 +118,7 @@ class RuntimeTests(unittest.TestCase):
         def probe(text, returncode=0):
             def runner(command, **kwargs):
                 if "IN-USE,SSID" in command:
-                    return SimpleNamespace(stdout="*:jxxt\n", returncode=0)
+                    return SimpleNamespace(stdout="*:JXXT\n", returncode=0)
                 return SimpleNamespace(stdout=text, returncode=returncode)
             return network_connected("test0", runner=runner)
         self.assertTrue(probe("100 (connected)\n192.168.1.2/24\n"))
@@ -127,7 +127,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNone(probe("", 10))
         self.assertFalse(probe("100 (connected)\n169.254.1.1/16\n"))
 
-    def ssid_probe(self, wifi, returncode=0, required="jxxt"):
+    def ssid_probe(self, wifi, returncode=0, required="JXXT"):
         def runner(command, **kwargs):
             if "IN-USE,SSID" in command:
                 return SimpleNamespace(stdout=wifi, returncode=returncode)
@@ -135,21 +135,21 @@ class RuntimeTests(unittest.TestCase):
         return network_connected("test0", required_ssid=required, runner=runner)
 
     def test_nmcli_requires_exact_active_ssid(self):
-        self.assertTrue(self.ssid_probe("*:jxxt\n"))
-        for ssid in ("robotH3C_5G", "JXXT", "jxxt-guest", "my-jxxt", "jxxt ", ""):
+        self.assertTrue(self.ssid_probe("*:JXXT\n"))
+        for ssid in ("robotH3C_5G", "JXXT", "JXXT-guest", "my-JXXT", "JXXT ", ""):
             with self.subTest(ssid=ssid):
                 self.assertFalse(self.ssid_probe("*:" + ssid + "\n"))
 
     def test_visible_target_is_not_the_connected_target(self):
-        self.assertFalse(self.ssid_probe("*:another-network\n:jxxt\n"))
-        self.assertFalse(self.ssid_probe(":jxxt\n"))
-        self.assertTrue(self.ssid_probe(":another-network\n*:jxxt\n"))
+        self.assertFalse(self.ssid_probe("*:another-network\n:JXXT\n"))
+        self.assertFalse(self.ssid_probe(":JXXT\n"))
+        self.assertTrue(self.ssid_probe(":another-network\n*:JXXT\n"))
 
     def test_nmcli_ssid_query_failure_is_unknown(self):
         self.assertIsNone(self.ssid_probe("", returncode=10))
 
     def test_empty_ssid_setting_never_accepts_any_network(self):
-        self.assertFalse(self.ssid_probe("*:jxxt\n", required=""))
+        self.assertFalse(self.ssid_probe("*:JXXT\n", required=""))
 
     def test_upload_gate_rejects_missing_stale_and_wrong_network(self):
         clock = lambda: 100
@@ -165,8 +165,8 @@ class RuntimeTests(unittest.TestCase):
         def probe(interface, required_ssid):
             called.append((interface, required_ssid))
             return True
-        self.assertTrue(upload_network_ready(True, 99, "test0", "jxxt", clock=lambda: 100, probe=probe))
-        self.assertEqual(called, [("test0", "jxxt")])
+        self.assertTrue(upload_network_ready(True, 99, "test0", "JXXT", clock=lambda: 100, probe=probe))
+        self.assertEqual(called, [("test0", "JXXT")])
         def failed(*args, **kwargs):
             raise OSError("nmcli unavailable")
         self.assertFalse(upload_network_ready(True, 99, "test0", clock=lambda: 100, probe=failed))

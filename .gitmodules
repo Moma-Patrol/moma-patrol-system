@@ -40,11 +40,11 @@
 [submodule "patrol"]
 	path = patrol
 	url = https://github.com/Moma-Patrol/patrol.git
-	branch = master
+	branch = feat/persistent-upload-queue
 [submodule "ros_http_bridge"]
 	path = ros_http_bridge
 	url = https://github.com/Moma-Patrol/ros_http_bridge.git
-	branch = main
+	branch = feat/persistent-upload-queue
 [submodule "teleop_joy_ctrl"]
 	path = teleop_joy_ctrl
 	url = https://github.com/Moma-Patrol/teleop_joy_ctrl.git
@@ -56,7 +56,7 @@
 [submodule "detect_http"]
 	path = detect_http
 	url = git@github.com:Moma-Patrol/detect_http.git
-	branch = main
+	branch = feat/persistent-upload-queue
 [submodule "moma_perception"]
 	path = moma_perception
 	url = https://github.com/Moma-Patrol/moma_perception.git
