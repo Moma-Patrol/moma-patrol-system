@@ -55,6 +55,7 @@ catkin_install_python(PROGRAMS
   scripts/monitor_ctl.py
   scripts/console_monitor.py
   scripts/audio_announce.py
+  scripts/runtime_audio_node.py
   test/fake_health_components.py
   test/test_monitor_rostest.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
@@ -67,6 +68,8 @@ install(DIRECTORY config launch
 if(CATKIN_ENABLE_TESTING)
   find_package(rostest REQUIRED)
   catkin_add_nosetests(test/test_console_view.py)
+  catkin_add_nosetests(test/test_emergency_audio.py)
+  catkin_add_nosetests(test/test_runtime_audio.py)
   catkin_add_nosetests(test/test_health.py)
   catkin_add_nosetests(test/test_health_config.py)
   catkin_add_nosetests(test/test_monitor_core.py)

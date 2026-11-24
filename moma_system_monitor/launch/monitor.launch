@@ -6,4 +6,7 @@
         output="screen">
     <param name="config" value="$(arg config)"/>
   </node>
+  <node pkg="moma_system_monitor" type="runtime_audio_node.py" name="moma_runtime_audio" output="screen">
+    <param name="config" value="$(find moma_system_monitor)/config/runtime_audio.yaml"/>
+  </node>
 </launch>

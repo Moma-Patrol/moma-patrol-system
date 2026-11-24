@@ -10,3 +10,37 @@ stage_files:
   patrol: startup_patrol.mp3
 ready_file: startup_complete.mp3
 failed_file: startup_failed.mp3
+
+# 已有信号触发的单次播报。传感器刚启动时先等待首批消息。
+startup_grace_seconds: 5.0
+# BMS 正常持续发送电量。超过此间隔视为数据中断，重新计算连续低电量时间。
+battery_max_gap_seconds: 2.0
+event_files:
+  realsense_failed: realsense_failed.mp3
+  livox_failed: livox_failed.mp3
+  mvs_failed: mvs_failed.mp3
+  localization_wait_initial_pose: localization_wait_initial_pose.mp3
+  localization_ready: localization_ready.mp3
+  localization_failed: localization_failed.mp3
+  localization_tf_failed: localization_tf_failed.mp3
+  base_driver_failed: base_driver_failed.mp3
+  robot_alarm: robot_alarm.mp3
+  # 底盘任一 Error_code 为 0x5442；机械臂有效报警码包含 1537。
+  base_emergency_stop: base_emergency_stop.mp3
+  arm_emergency_stop: arm_emergency_stop.mp3
+  detect_service_failed: detect_service_failed.mp3
+  battery_low: battery_low.mp3
+  base_driver_init_ready: base_driver_init_ready.mp3
+  base_driver_init_failed: base_driver_init_failed.mp3
+  patrol_received: patrol_received.mp3
+  patrol_arrived: patrol_started.mp3
+  patrol_completed: patrol_completed.mp3
+  navigation_aborted: navigation_aborted.mp3
+  arm_working: arm_working.mp3
+  joy_connected: joy_connected.mp3
+  joy_failed: joy_failed.mp3
+  network_connected: network_connected.mp3
+  network_disconnected: network_disconnected.mp3
+  network_cached: network_cached.mp3
+  network_upload_resumed: network_upload_resumed.mp3
+  upload_completed: upload_completed.mp3

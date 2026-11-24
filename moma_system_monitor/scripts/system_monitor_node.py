@@ -303,6 +303,9 @@ class SystemMonitor:
         try:
             rospy.wait_for_service(self.robot_error_service, timeout=0.05)
             response = self.robot_error_proxy()
+            # res=0 才是有效报警查询；失败回执不可被当作急停解除或无报警。
+            if int(response.res) != 0:
+                raise RuntimeError("GetErrorID failed: res={}".format(response.res))
             self.robot_runtime.record_errors(response.error_id, now)
         except Exception as exc:
             self.robot_runtime.record_error_query_error(exc)

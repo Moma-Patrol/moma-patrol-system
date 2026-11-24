@@ -1,15 +1,56 @@
 #!/usr/bin/env python3
-"""Play one queued audio announcement for each startup state change."""
+"""将系统健康状态、开机状态和巡检事件转为单次语音播报。"""
 
-from collections import deque
+from collections import OrderedDict, deque
+import json
 import threading
+import time
 
 import rospy
 import yaml
 
-from moma_system_monitor.msg import StartupState
-from moma_system_monitor.audio_logic import select_audio
+from moma_system_monitor.msg import ComponentHealth, StartupState
+from moma_system_monitor.audio_logic import (
+    parse_robot_alarm_ids, parse_travel_error_codes, select_audio,
+)
+from nav_msgs.msg import Odometry
 from robot_audio_player.srv import GetAudioStatus, PlayOnce
+from std_msgs.msg import Int32, String
+
+
+PATROL_EVENTS = {
+    "patrol_received", "patrol_arrived", "patrol_completed", "navigation_aborted",
+    "arm_working", "joy_connected", "joy_failed", "network_connected",
+    "network_disconnected", "network_cached", "network_upload_resumed", "upload_completed",
+}
+
+# 前一阶段就绪后才启动下一阶段，阶段序号也用于播报器中途重启时恢复判断。
+STAGES = (
+    "environment", "sensors", "localization", "base_driver",
+    "navigation_robot", "application", "patrol", "complete",
+)
+
+# 复用 monitor 的结构化检查结果。RealSense 播报只看彩色图。
+FAULT_RULES = {
+    "realsense": ("sensors", "realsense_failed", (
+        "topic:/camera/color/image_raw:no_data",
+        "topic:/camera/color/image_raw:stale",
+        "topic:/camera/color/image_raw:rate",
+    )),
+    "livox": ("sensors", "livox_failed", (
+        "topic:/livox/lidar:no_data", "topic:/livox/lidar:stale",
+    )),
+    "mvs": ("sensors", "mvs_failed", (
+        "node:/camera_stream_node:missing",
+        "topic:/camera/image_raw:no_data", "topic:/camera/image_raw:stale",
+    )),
+    "localization_tf": ("localization", "localization_tf_failed", (
+        "tf:map->body:missing", "tf:map->body:no_data", "tf:map->body:stale",
+    )),
+    "base_driver": ("base_driver", "base_driver_failed", (
+        "topic:/odom:no_data", "topic:/odom:stale", "topic:/odom:rate",
+    )),
+}
 
 
 class AudioAnnouncer:
@@ -19,23 +60,43 @@ class AudioAnnouncer:
         self.stage_files = self.config.get("stage_files", {}) or {}
         self.ready_file = self.config.get("ready_file", "")
         self.failed_file = self.config.get("failed_file", "")
+        self.event_files = self.config.get("event_files", {}) or {}
+        self.startup_grace = float(self.config.get("startup_grace_seconds", 5.0))
+        self.battery_max_gap = float(self.config.get("battery_max_gap_seconds", 2.0))
         self._last_key = None
         self._queue = deque()
         self._queued_keys = set()
         self._condition = threading.Condition()
         self._shutting_down = False
+        self._stage = None
+        self._stage_since = None
+        self._base_ready = False
+        self._localization_ready = False
+        self._last_localization_result = None
+        self._startup_announced = set()
+        self._active_faults = set()
+        # 独立记录急停边沿，不因启动阶段重置而对持续按下的急停重复播报。
+        self._emergency_active = set()
+        self._emergency_sequence = 0
+        self._last_battery_at = None
+        self._low_battery_since = None
+        self._low_battery_announced = False
+        self._patrol_events_seen = OrderedDict()
 
         rospy.loginfo("Waiting for robot audio services")
         rospy.wait_for_service("/audio/play_once")
         rospy.wait_for_service("/audio/status")
         self.play_once = rospy.ServiceProxy("/audio/play_once", PlayOnce)
         self.audio_status = rospy.ServiceProxy("/audio/status", GetAudioStatus)
-        self.subscription = rospy.Subscriber(
-            "/moma_system/startup_state",
-            StartupState,
-            self._startup_callback,
-            queue_size=1,
-        )
+        self.event_ack_pub = rospy.Publisher("/moma_system/audio_event_ack", String, queue_size=30)
+        self.subscriptions = [
+            rospy.Subscriber("/moma_system/startup_state", StartupState, self._startup_callback, queue_size=1),
+            rospy.Subscriber("/moma_system/component_health", ComponentHealth, self._component_callback, queue_size=30),
+            rospy.Subscriber("/map_to_odom", Odometry, self._localization_callback, queue_size=1),
+            rospy.Subscriber("/battery", Int32, self._battery_callback, queue_size=10),
+            rospy.Subscriber("/travel/error_code", String, self._travel_error_callback, queue_size=10),
+            rospy.Subscriber("/moma_system/patrol_audio_event", String, self._patrol_callback, queue_size=30),
+        ]
         self._worker = threading.Thread(
             target=self._playback_worker,
             name="audio-announcement-worker",
@@ -56,24 +117,184 @@ class AudioAnnouncer:
         return value
 
     def _startup_callback(self, message):
-        stage_id = str(message.stage_id or "")
-        status = int(message.status)
-        file_path, key = select_audio(
-            stage_id,
-            status,
-            self.stage_files,
-            self.ready_file,
-            self.failed_file,
-        )
+        with self._condition:
+            previous = self._stage
+            if previous is None or (
+                message.stage_id, message.stage_started_at
+            ) != (previous.stage_id, previous.stage_started_at):
+                self._stage_since = time.monotonic()
+                if message.stage_id == "environment":
+                    self._base_ready = False
+                    self._localization_ready = False
+                    self._startup_announced.clear()
+                    self._active_faults.clear()
+                    self._last_key = None
+            self._stage = message
+            stage_id, status = message.stage_id, message.status
+            ready = status in (StartupState.READY, StartupState.HEALTHY)
+            failed = status == StartupState.FAILED
+            specific_failure = ""
+            if stage_id == "localization":
+                self._check_localization_ready()
+                if (status == StartupState.WAITING and not self._localization_ready
+                        and "initial_pose:topic:/initialpose:no_data" in message.waiting_for):
+                    self._startup_event("localization_wait_initial_pose")
+                if failed and not self._localization_ready:
+                    specific_failure = "localization_failed"
+            if stage_id == "base_driver":
+                if ready:
+                    self._base_ready = True
+                    self._startup_event("base_driver_init_ready")
+                elif failed:
+                    specific_failure = "base_driver_init_failed"
 
-        if not file_path or key == self._last_key:
+            # 具体失败原因有自己的语音时，避免再重复播一次通用启动失败。
+            if specific_failure and self.event_files.get(specific_failure):
+                self._startup_event(specific_failure)
+                return
+            file_path, key = select_audio(
+                stage_id, status, self.stage_files, self.ready_file, self.failed_file
+            )
+            if file_path and key != self._last_key:
+                self._last_key = key
+                self._enqueue(file_path, key)
+
+    def _startup_event(self, event):
+        if event not in self._startup_announced:
+            self._startup_announced.add(event)
+            self._emit(event, ("startup", event))
+
+    def _localization_callback(self, _message):
+        with self._condition:
+            self._last_localization_result = rospy.Time.now()
+            self._check_localization_ready()
+
+    def _check_localization_ready(self):
+        # 定位节点只在匹配成功时发布 /map_to_odom。用本阶段开始时间排除旧消息。
+        if (self._stage is not None and self._stage.stage_id == "localization"
+                and self._stage.status != StartupState.FAILED
+                and self._last_localization_result is not None
+                and self._last_localization_result >= self._stage.stage_started_at):
+            self._localization_ready = True
+            self._startup_event("localization_ready")
+
+    def _component_callback(self, message):
+        name = message.name
+        checks = set(message.failed_checks)
+        if name == "robot":
+            stage, event = "navigation_robot", "robot_alarm"
+            # 复用监控的 GetErrorID 结果；查询失败或过期时保留急停状态。
+            alarm_ids = parse_robot_alarm_ids(checks)
+            if alarm_ids is None:
+                return
+            self._update_emergency("arm_emergency_stop", 1537 in alarm_ids)
+            # 1537 已有专用提示，仅其他报警码触发通用机械臂异常播报。
+            fault = bool(alarm_ids - {1537})
+        elif name == "detector":
+            stage, event = "application", "detect_service_failed"
+            fault = any(check.startswith("http:detect_health:") for check in checks)
+        elif name in FAULT_RULES:
+            stage, event, predicates = FAULT_RULES[name]
+            fault = not checks.isdisjoint(predicates)
+        else:
+            return
+
+        with self._condition:
+            if self._stage is None or self._stage.stage_id not in STAGES:
+                return
+            current = STAGES.index(self._stage.stage_id)
+            required = STAGES.index(stage)
+            if current < required:
+                return
+            if name == "localization_tf" and not (self._localization_ready or current > required):
+                return
+            if name == "base_driver" and not (self._base_ready or current > required):
+                return
+            if not fault:
+                self._active_faults.discard(event)
+                return
+            if (current == required and self._stage.status == StartupState.WAITING
+                    and time.monotonic() - self._stage_since < self.startup_grace):
+                return
+            if event not in self._active_faults:
+                self._active_faults.add(event)
+                # 故障恢复后可再次入队。每次故障使用独立的队列键。
+                self._emit(event, ("fault", event, time.monotonic()))
+
+    def _travel_error_callback(self, message):
+        codes = parse_travel_error_codes(message.data)
+        if codes is not None:
+            # 任一控制器返回 0x5442 即急停；两路有效且均无此码才解除。
+            self._update_emergency("base_emergency_stop", 0x5442 in codes)
+
+    def _update_emergency(self, event, active):
+        with self._condition:
+            # 急停提示不等待启动阶段就绪，也不使用普通故障的启动宽限期。
+            if active and event not in self._emergency_active:
+                self._emergency_active.add(event)
+                # 序号保证即使连续两次边沿落在同一个计时器刻度内也不会丢播。
+                self._emergency_sequence += 1
+                self._emit(event, ("emergency", event, self._emergency_sequence))
+            elif not active:
+                self._emergency_active.discard(event)
+
+    def _battery_callback(self, message):
+        with self._condition:
+            now = time.monotonic()
+            if (self._last_battery_at is None or
+                    now - self._last_battery_at > self.battery_max_gap):
+                self._low_battery_since = None
+            if not 0 <= message.data <= 100:
+                self._last_battery_at = self._low_battery_since = None
+                return
+            self._last_battery_at = now
+            if message.data >= 5:
+                self._low_battery_since = None
+                self._low_battery_announced = False
+            elif self._low_battery_since is None:
+                self._low_battery_since = now
+            elif not self._low_battery_announced and now - self._low_battery_since >= 10.0:
+                self._low_battery_announced = True
+                self._emit("battery_low", ("battery", self._low_battery_since))
+
+    def _patrol_callback(self, message):
+        try:
+            data = json.loads(message.data)
+        except ValueError:
+            return
+        if not isinstance(data, dict):
+            return
+        event, event_id = data.get("event"), data.get("event_id")
+        if (not isinstance(event, str) or event not in PATROL_EVENTS
+                or not isinstance(event_id, str) or not event_id):
             return
         with self._condition:
-            if key in self._queued_keys:
+            if not self.event_files.get(event):
                 return
+            if event_id in self._patrol_events_seen:
+                self._ack_event(event_id)
+                return
+            self._patrol_events_seen[event_id] = None
+            if len(self._patrol_events_seen) > 256:
+                self._patrol_events_seen.popitem(last=False)
+            self._emit(event, ("patrol", event_id))
+            self._ack_event(event_id)
+
+    def _ack_event(self, event_id):
+        publisher = getattr(self, "event_ack_pub", None)
+        if publisher is not None:
+            publisher.publish(String(data=event_id))
+
+    def _emit(self, event, key):
+        file_path = self.event_files.get(event, "")
+        if file_path:
+            self._enqueue(file_path, key)
+
+    def _enqueue(self, file_path, key):
+        # 所有回调持有 condition 锁，播放器在独立线程消费，避免阻塞巡检。
+        if key not in self._queued_keys:
             self._queue.append((file_path, key))
             self._queued_keys.add(key)
-            self._last_key = key
             self._condition.notify()
 
     def _playback_worker(self):

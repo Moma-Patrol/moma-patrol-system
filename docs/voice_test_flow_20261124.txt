@@ -1,0 +1,268 @@
+语音播报测试流程（单机）
+日期：2026-11-24
+
+项目：/home/shansu/moma_github_ws/src/moma-patrol-system
+本次补充：机械臂作业、遥控连接/未连接、网络连接/断开/缓存/恢复补传、任务图片上传完成。
+当前配置：27 种事件播报，加 9 段原有启动播报，共 36 段配置音频。
+本次仅修改文件；没有执行 git add、git commit 或 git push，原暂存内容保留。
+
+一、先验证代码，不运行运动驱动、不真实播放音频
+
+每个 SSH 终端先加载：
+  unset LD_LIBRARY_PATH LD_PRELOAD
+  source /home/shansu/moma_github_ws/devel/setup.bash
+
+1. 运行状态测试：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/test_runtime_audio.py
+预期：18 项测试 OK。
+
+2. 上传队列测试：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/ros_http_bridge/test/test_upload_queue.py
+预期：28 项测试 OK。测试使用临时目录和本地模拟服务器，覆盖 A 失败 -> B 成功 -> A 重试、失败延迟、程序恢复、队列中途为空和最后一张仍在上传。
+
+3. 检测接口与入队测试（使用检测环境，不加载真实模型）：
+  /home/shansu/miniconda3/envs/detection/bin/python -B /home/shansu/moma_github_ws/src/moma-patrol-system/detect_http/tests/test_upload_queue_api.py
+预期：5 项测试 OK。错误路径测试会输出“detect 请求失败”“已跳过 reportData”等日志，最后的 OK 才是测试结论。
+
+巡检链路附加检查：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/patrol/tests/test_upload_lifecycle.py
+预期：4 项测试 OK，确认检测请求携带本轮 run_id、保留检测结果、结束标记重试，以及机械臂作业起止事件配对。
+
+4. 实际 ROS 节点间隔离集成测试：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/voice_integration_check.py
+预期：输出六行 PASS，覆盖：
+  - 遥控初始化超时 -> 接通 -> 心跳中断。
+  - 本次机械臂作业请求 + 新的运动反馈 -> 只触发一次作业播报。
+  - 网络断开暂停上传 -> 网络恢复 -> A 失败 -> B 成功 -> A 重试成功。
+  - 最后回执成功后产生一次上传完成播报，并收到播报器 ACK。
+该测试使用独立 ROS Master 11313、临时数据库、本地模拟回执服务器和假播放器。
+测试完成或异常退出时清理自身进程。若 11313 已占用，先确认是否有另一份此测试仍在运行。
+
+二、试听音频和播报入口
+
+直接试听全部 36 段配置音频：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --files
+
+逐条模拟 27 种播报入口：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --all
+
+单独试听新增事件示例：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event arm_working
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event joy_connected
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event network_cached
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event upload_completed
+
+列出全部名称：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --list
+
+以上使用独立 ROS Master 11312，启动真实播放器和新播报器，声音由机器人扬声器输出。
+--all 的新增运行事件由测试脚本直接送入播报入口；实际事件来源由第一节集成测试及后面的实机步骤验证。
+PASS/FINISHED 表示播放进程完成，还需人工确认听到的文案、音量、清晰度。
+Ctrl+C 可以中止。端口占用时可加 --port 11314。
+
+三、加载到正式系统
+
+代码文件更新后，旧 Python 进程仍运行旧代码。
+本次没有自动重启正式服务；请在机器人空闲、当前任务已结束时按平时方式重启系统。
+
+完整启动命令：
+  bash /home/shansu/moma_github_ws/src/moma-patrol-system/start_all.sh
+
+注意：此脚本会重建 robot tmux 会话并启动整套系统。若只重启部分进程，需要同时重启：
+  - 监控 launch：它现在同时启动 moma_runtime_audio。
+  - audio_announce 语音播报节点。
+  - ros_http_bridge 主进程及其子进程。
+  - detect_http 的 uvicorn 进程。
+  - patrol 节点。
+
+新增 Python 脚本已设为可执行，当前工作区可从源码启动；部署到 install 空间时应重新 catkin 编译/安装。
+
+检查节点与状态：
+  rosnode list
+  rostopic echo /moma_system/network_state
+  rostopic echo /moma_system/upload_state
+  curl -s http://127.0.0.1:8080/uploads/status | python3 -m json.tool
+
+检测响应含义：
+  accepted=true、queued=true、reported=false：检测成功，图片和结果已持久入队，等待后台上传。
+  只有服务器 HTTP 成功且 JSON code=0，后台才把该项计为 done。
+
+四、实机逐项验收
+
+A. 遥控连接
+1. 启动后有有效 /joy_teleop/joy 消息，应播一次“遥控连接成功”。
+2. 启动 5 秒始终无有效消息，应播一次“遥控连接未成功，请检查遥控器”。
+3. 已连接后消息中断超过 2 秒，应播一次未连接；恢复后再播一次连接成功。
+4. 摇杆静置且消息持续发布时，不应反复播报。
+观察：rostopic hz /joy_teleop/joy
+本机 F710 接收器配置 autorepeat_rate=100。必须实测遥控器关机后 Joy 是否停止；如果接收器仍以 100Hz 重复旧数据，当前判据代表 Joy 链路在线，不能据此证明无线手柄本体在线，需要记录该情况补充设备反馈。拔下接收器可验证话题中断路径。
+播报超时 2 秒不改变原 teleop_joy_ctrl 的 0.5 秒控制超时。
+
+B. 机械臂作业
+1. 下发一个正常单机巡检项点。
+2. patrol 发出本次 arm_work_requested，驱动 FeedInfo 出现新鲜的运行/点动反馈后，播一次“机械臂作业中，请注意安全”。
+3. 同一动作中的连续反馈、轨迹分段不应重复播。
+4. 仅空闲、仅上使能、控制器断开、冻结的旧反馈均不应触发。
+5. 分别验收当前使用的关节和笛卡尔控制方式。
+观察：
+  rostopic echo /moma_system/patrol_audio_event
+  rostopic echo /dobot_v4_bringup/msg/FeedInfo
+  rostopic echo /dobot_v4_bringup/msg/RobotStatus
+动作运行提示针对 patrol 发起的作业，不自动把手动拖动解释为巡检作业。
+
+C. 上传队列与完成播报
+1. 下发一个含 2～3 个正式项点的小任务。
+2. 检测完成后允许队列暂时为零，巡检尚未结束图片入队时不能播“全部上传完毕”。
+3. 最后一张图片被取出上传时，pending 可以为零，但 uploading=1，此时不能播完成。
+4. 最后一个 HTTP 成功回执到达，并且本任务 closed=1、uploaded=expected=enqueued>0、complete=true 时，播一次“本任务图片已全部上传完毕”。
+5. 反复查看状态或重启上传器，不应重复产生同一任务的完成事件。
+
+状态字段：
+  pending：排队及等待重试的项。
+  uploading：当前正在上传的项。
+  blocked：图片缺失/权限等需要处理的项，仍未完成。
+  unfinished：以上三项之和。
+  missing_images：任务声明的应有图片数与实际入队数之间的缺口。
+  tasks[].complete：该任务是否确实全部上传成功。
+只看 pending=0 或 unfinished=0 都不足以判断整任务结束。
+
+失败回队尾优先使用第一节本地模拟服务器测试，预期上传顺序 A -> B -> A；无需把测试图发到真实管控中心。
+
+D. 网络、缓存和恢复补传
+网络接口配置：
+  /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/config/runtime_audio.yaml
+默认监控 wlp3s0，2 秒检查一次，连续两次确认状态变化。只认可实际 SSID 严格等于小写 jxxt（区分大小写），其他网络一律不就绪。
+同时检查目标 Wi-Fi 的实际 SSID=jxxt、连接状态及有效 IPv4；有线机器人内网、其他热点及 Mihomo 虚拟网卡都不能代替。
+网络连接正常但上报服务不可达时，上传会失败重试，不会错误声称系统网卡断开。
+
+1. 连接小写 jxxt 并取得有效 IP、连续确认后，播一次“已连接 JXXT 网络”。
+2. 无待传图片时离开 jxxt（包括切到其他热点），应播“JXXT 网络未连接”。
+3. 有待传图片时离开 jxxt，应播“JXXT 网络未连接，图像数据已在本地缓存”，图片继续保留。
+4. 断网后才生成待传图片，也应补播一次缓存提示。
+5. 重新连接 jxxt，有积压且实际开始补传后，播一次“已重新连接 JXXT 网络，缓存数据恢复上传”。
+6. 重新连接 jxxt 但没有积压，播目标网络连接成功，不播补传。
+7. 短时间抖动不应连续刷屏播报。
+网络断连操作请在机器人本机终端或能保留的有线控制连接上进行，恢复同一网卡后继续查看状态。
+查看状态：
+  nmcli -g GENERAL.STATE,IP4.ADDRESS device show wlp3s0
+  rostopic echo /moma_system/network_state
+
+E. 重启恢复
+1. 在本任务已经 closed、还有 pending 项时停止并重启上传器，待传项应保留。
+2. 恢复网络后继续补传，成功后只生成一次该任务完成事件。
+3. 排队项可立即领取；进程意外退出时正在上传的项具有最长约 120 秒租约，租约到期后重新领取，避免两个进程重复处理同一项。
+4. 如果图片文件被人为删除，对应项应进入 blocked，不应播“全部上传完毕”。
+
+默认持久数据目录：
+  /home/shansu/moma_github_ws/var/report_uploads
+  queue.sqlite3：任务、重试、成功记录和待送达播报事件。
+  images/：后台上传使用的持久图片副本。
+MOMA_UPLOAD_DIR 可覆盖目录；若覆盖，detect_http 与 ros_http_bridge 必须使用同一个值。
+请保留数据库和待上传图片。上传成功并保存 done 状态后自动删除上传缓存副本；成功记录保留用于去重，巡检原图不动。
+
+如果 blocked 文件恢复后需要重新尝试：
+  curl -s -X POST http://127.0.0.1:8080/uploads/retry -H 'Content-Type: application/json' -d '{"run_id":"需要重试的run_id"}'
+
+五、问题记录
+记录：发生时刻、任务号/run_id、项点号、实际听到的内容、/uploads/status 输出、相应节点日志。
+重点区分：系统网络连接、上报服务成功、图片持久入队、图片上传成功、任务图片入队结束。
+原有急停、传感器、定位、电量和巡检播报仍保留，可继续使用原来的隔离试听和急停专项测试。
+
+
+六、补充：上传成功后自动清理缓存副本（2026-11-24）
+
+本次更新规则：
+  - 服务器 HTTP 成功、JSON code=0，并且本机数据库提交 done 后，立即尝试删除这项上传缓存副本。
+  - 只删除 /home/shansu/moma_github_ws/var/report_uploads/images/ 下由队列生成的副本。
+  - patrol 原图、SQLite 成功记录、检测结果、任务号/项点号及 job_key 均保留。
+  - pending、uploading、失败待重试及 blocked 项的缓存保留。
+  - 删除失败不改变上传成功状态，也不重新上传；保存 cleanup_error，后台每 30 秒重试清理。
+  - 上传器启动后的首次轮询会补清理原有 done 缓存；每轮最多 100 项，后续继续清理。
+  - 已经没有缓存文件的 done 项也会标记为已清理。
+  - 旧数据库自动添加 cache_deleted、cleanup_error 字段，无需删除数据库或重新建库。
+
+自动化测试：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/ros_http_bridge/test/test_upload_queue.py
+预期：28 项 OK。新增覆盖成功删除、原图保留、成功记录去重、未完成项保留、删除失败后补清理、重启后清理、文件已不存在、异常路径及符号链接保护、旧数据库迁移。
+
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/voice_integration_check.py
+预期：六行 PASS，其中新增一行：
+  PASS: successful private caches deleted; original image and 2 done records retained
+测试仍使用独立 ROS Master、假播放器和本地回执服务器，不访问真实管控中心。
+
+实机验收（先重启 ros_http_bridge 主进程及子进程；重启 detect_http 后可查看新增状态字段）：
+1. 在网络正常时运行一个小任务，观察待上传图片先出现在 var/report_uploads/images/。
+2. 收到成功回执后，对应副本应消失，/uploads/status 的 done 数量增加。
+3. 巡检原图应仍存在且内容不变。
+4. 查看 /uploads/status：正常清理后 cleanup_pending=0，cleanup_errors=[]。
+5. 网络失败时，pending 数量不为零，对应缓存应保留；网络恢复成功后才删除。
+6. 重新发送同一 run_id、point_id 的检测请求，应命中已有 done 记录；不会重新生成缓存副本或再次上传。
+7. 重启上传器后仍保留 done 记录；原来已经成功但尚未清理的副本会自动补清理。
+
+状态查看：
+  curl -s http://127.0.0.1:8080/uploads/status | python3 -m json.tool
+  find /home/shansu/moma_github_ws/var/report_uploads/images -maxdepth 1 -type f
+
+直接查看每项的上传与清理状态（只读，不删除任何文件）：
+  python3 - <<'PY'
+import sqlite3
+db = sqlite3.connect('file:/home/shansu/moma_github_ws/var/report_uploads/queue.sqlite3?mode=ro', uri=True)
+for row in db.execute('SELECT id,run_id,state,cache_deleted,cleanup_error,image_path FROM jobs ORDER BY id DESC LIMIT 20'):
+    print(row)
+db.close()
+PY
+
+字段说明：
+  cache_deleted=1：该 done 项的缓存副本已经清理，成功记录仍保留。
+  cleanup_pending：已上传成功、尚待清理的副本数量，不属于上传失败数量。
+  cleanup_errors：最近的缓存删除错误；权限等问题解除后等待下一轮自动清理。
+
+权限删除失败、异常路径和符号链接场景优先使用自动化测试验证，不需要改动正式缓存权限或数据库。
+本次代码修改未自动清理正在运行服务的数据，也未自动重启正式服务；重启加载新版本后启用上述清理策略。
+
+
+七、补充：网络只允许实际 SSID 为 jxxt（2026-11-24）
+
+允许条件：
+  - 监测网卡 wlp3s0 正在关联的实际 Wi-Fi SSID 必须严格等于 jxxt。
+  - SSID 区分大小写：JXXT、jxxt-guest、my-jxxt、其他热点均不通过。
+  - 连接配置的显示名称叫 jxxt 不算，必须是实际 Wi-Fi SSID。
+  - 同时需要 NetworkManager 状态 connected 和有效 IPv4 地址。
+
+配置：
+  /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/config/runtime_audio.yaml
+  network_interface: wlp3s0
+  required_ssid: jxxt
+
+上传门控：
+  - 启动时、未收到网络确认、确认过期（超过 6 秒）或读取网络失败时，暂停上传。
+  - 连续两次检查通过后才开放上传；离开目标网络或检查失败时立即关闭就绪标志。
+  - 上传器在每次领取任务前、实际发送 HTTP 请求前都会复核实际 SSID。
+  - 若领取后发现已切网，将该项放回待上传，不计一次失败请求，保留缓存副本。
+  - 网络监控失联时，即使最后收到的是 true，也会因确认过期停止新的上传。
+  - 只有服务器成功回执才计入 done；其他网络下保留图片，已有 done 副本清理照常执行。
+
+只读查看实际 SSID（不主动扫描、不切换网络）：
+  nmcli -t -f IN-USE,SSID device wifi list ifname wlp3s0 --rescan no
+预期允许的当前网络行：
+  *:jxxt
+
+自动化检查：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/test_runtime_audio.py
+预期 18 项 OK，包含 SSID 精确匹配、可见但未连接、大小写/前后缀不匹配、无 IP、网络确认过期和发送前复核。
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/ros_http_bridge/test/test_upload_queue.py
+预期 28 项 OK，新增未知网络不上传、领取后切网退回待传、恢复目标网络后继续上传及成功缓存清理。
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/voice_integration_check.py
+预期六行 PASS，新增：
+  PASS: wrong SSID blocks uploads even with a true cached network flag
+该集成测试在独立进程中用临时标记模拟“已经验证 jxxt”，正式代码没有绕过 SSID 校验的配置开关。
+
+实机验收：
+1. 按第三节在空闲时加载新版服务；本次没有自动切换机器人网络，也没有自动重启正式服务。
+2. 连接其他热点（即使可以联网、有 IP），network_state 应为 false；不得播目标网络连接成功，pending 图片保留。
+3. 连接实际小写 jxxt，取得有效 IPv4 并稳定确认后，network_state 才能变为 true，开始后台上传。
+4. 有积压时，从 jxxt 切到其他热点，应暂停新请求；重新回到 jxxt 后继续补传。
+5. 测试时将热点改成 JXXT 或 jxxt-guest，应仍然保持 false。按用户本次指定的大小写配置，只有 jxxt 通过。
+6. 在本机终端或有线控制连接上完成切网测试，避免丢失当前 Wi-Fi SSH 会话。
+
+四段网络语音已明确指向 JXXT；语音字母的写法不改变严格匹配小写 jxxt 的配置。

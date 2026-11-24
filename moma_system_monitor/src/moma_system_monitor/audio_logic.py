@@ -1,4 +1,36 @@
-"""Pure startup-state to audio-file selection rules."""
+"""Pure startup audio selection and emergency-stop signal parsing rules."""
+
+import re
+
+
+def parse_travel_error_codes(text):
+    """Return both wheel-controller codes, or None for an unknown payload.
+
+    A malformed or partial message must not re-arm an emergency announcement.
+    """
+    codes = {}
+    for field in text.split(","):
+        match = re.fullmatch(r"\s*Error_code([12])\s*:\s*(0x[0-9a-f]+)\s*", field, re.IGNORECASE)
+        if not match or match.group(1) in codes:
+            return None
+        codes[match.group(1)] = int(match.group(2), 16)
+    if set(codes) != {"1", "2"}:
+        return None
+    return tuple(codes[key] for key in ("1", "2"))
+
+
+def parse_robot_alarm_ids(checks):
+    """Read validated GetErrorID results from existing component health checks."""
+    if any(check.startswith("robot_error:") for check in checks):
+        return None
+    alarm_ids = set()
+    for check in checks:
+        if check.startswith("robot:alarm:"):
+            try:
+                alarm_ids.update(int(value) for value in check[len("robot:alarm:"):].split(","))
+            except ValueError:
+                return None
+    return alarm_ids
 
 
 def select_audio(stage_id, status, stage_files, ready_file, failed_file):
