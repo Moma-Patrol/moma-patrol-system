@@ -8,3 +8,5 @@ joy_topic: /joy_teleop/joy
 joy_startup_seconds: 5.0
 # 仅影响连接播报，保留 teleop_joy_ctrl 原有控制超时。
 joy_timeout_seconds: 2.0
+navigation_goal_topic: /move_base/goal
+navigation_status_topic: /move_base/status

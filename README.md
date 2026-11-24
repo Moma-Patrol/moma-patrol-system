@@ -73,3 +73,19 @@ cd src/moma-patrol-system/detect
 ```bash
 git lfs pull
 ```
+
+## 当前单机巡检与上报链路
+
+patrol 调 detect_http 完成推理并将图片/结果写入共享持久队列，ros_http_bridge 后台上传。巡检主流程结束后先持久登记统计，等本轮所有应有图片上传成功，才向管控中心 HTTP `/api/third/robot/completed` 上报完成；失败记录落盘并持续重试，重启可恢复。
+
+默认数据目录为工作空间 `var/report_uploads`。若设置 `MOMA_UPLOAD_DIR`，三个进程必须相同。成功图片仅删除私有缓存副本，原图和成功记录保留。两类 HTTP 上传仅允许已验证的实际大写 SSID `JXXT`。
+
+导航状态 4 播报由 monitor 统一监听实际目标并按 goal_id 去重。巡检主流程完成、图片上传完成、管控中心完成回执是独立状态。
+
+- [bridge 接口、持久化与完成状态](ros_http_bridge/README.md)
+- [检测 HTTP 接口与队列](detect_http/README.md)
+- [patrol 流程](patrol/README.md)
+- [monitor 事件及导航去重](moma_system_monitor/README.md)
+- [语音与上传测试流程](docs/voice_test_flow_20261124.txt)
+
+更新源码后应在空闲时重启相关 Python 服务加载；保留原队列数据库。旧版未登记的历史完成统计不能自动恢复。

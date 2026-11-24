@@ -2,7 +2,7 @@
 """Audible tests on a dedicated, loopback ROS master; run on the robot via SSH.
 
 source /home/shansu/moma_github_ws/devel/setup.bash
-python3 /tmp/moma_voice_test.py --all
+python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --all
 """
 import argparse
 import json

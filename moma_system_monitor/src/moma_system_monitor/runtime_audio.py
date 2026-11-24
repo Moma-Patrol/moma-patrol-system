@@ -16,7 +16,7 @@ def network_connected(interface, required_ssid="JXXT", runner=subprocess.run):
     if wifi.returncode:
         return None
     active = [line[2:] for line in wifi.stdout.splitlines() if line.startswith("*:")]
-    # SSID 区分大小写；JXXT-guest、JXXT、其他热点都不视为目标网络。
+    # SSID 区分大小写；JXXT-guest、jxxt、其他热点都不视为目标网络。
     if active != [required_ssid]:
         return False
     result = runner(["nmcli", "-g", "GENERAL.STATE,IP4.ADDRESS", "device", "show", interface],
@@ -71,6 +71,31 @@ class RuntimeAudio:
         self.arm_connection_at = 0
         self.controller_timer = None
         self.pending_arm = None
+        self.navigation_goal_id = None
+        self.navigation_goal_stamp = -1
+        self.navigation_failed_goals = set()
+
+    def navigation_goal(self, goal_id, stamp):
+        if not goal_id or stamp < self.navigation_goal_stamp:
+            return
+        self.navigation_goal_id = goal_id
+        self.navigation_goal_stamp = stamp
+
+    def navigation_status(self, statuses):
+        """Only announce ABORTED for a goal observed after this monitor started."""
+        # A monitor started during navigation can adopt an active goal. Historical
+        # terminal entries in GoalStatusArray must never become a new goal.
+        active = [(goal_id, stamp) for goal_id, stamp, status in statuses
+                  if goal_id and status in (0, 1)]
+        if active:
+            goal_id, stamp = max(active, key=lambda value: value[1])
+            if self.navigation_goal_id is None or stamp > self.navigation_goal_stamp:
+                self.navigation_goal(goal_id, stamp)
+        for goal_id, _stamp, status in statuses:
+            if (status == 4 and goal_id == self.navigation_goal_id
+                    and goal_id not in self.navigation_failed_goals):
+                self.navigation_failed_goals.add(goal_id)
+                self.event("navigation_aborted", "navigation-aborted:" + goal_id, goal_id=goal_id)
 
     def event(self, kind, event_id=None, **fields):
         payload = dict(fields, event=kind, event_id=event_id or kind + ":" + uuid.uuid4().hex)

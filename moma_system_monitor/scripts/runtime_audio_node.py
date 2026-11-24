@@ -6,7 +6,9 @@ import time
 
 import rospy
 import yaml
+from actionlib_msgs.msg import GoalStatusArray
 from dobot_v4_bringup.msg import RobotStatus
+from move_base_msgs.msg import MoveBaseActionGoal
 from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool, String
 
@@ -28,6 +30,10 @@ class RuntimeAudioNode:
                                   joy_timeout=float(config.get("joy_timeout_seconds", 2)),
                                   network_samples=int(config.get("network_stable_samples", 2)))
         self.subs = [
+            rospy.Subscriber(config.get("navigation_goal_topic", "/move_base/goal"),
+                             MoveBaseActionGoal, self.navigation_goal, queue_size=30),
+            rospy.Subscriber(config.get("navigation_status_topic", "/move_base/status"),
+                             GoalStatusArray, self.navigation_status, queue_size=30),
             rospy.Subscriber(config.get("joy_topic", "/joy_teleop/joy"), Joy, self.joy, queue_size=10),
             rospy.Subscriber("/dobot_v4_bringup/msg/RobotStatus", RobotStatus, self.arm_connection, queue_size=1),
             rospy.Subscriber("/dobot_v4_bringup/msg/FeedInfo", String, self.arm_feedback, queue_size=1),
@@ -50,6 +56,15 @@ class RuntimeAudioNode:
     def joy(self, msg):
         with self.lock:
             self.logic.joy(msg.axes, msg.buttons)
+
+    def navigation_goal(self, msg):
+        with self.lock:
+            self.logic.navigation_goal(msg.goal_id.id, msg.goal_id.stamp.to_nsec())
+
+    def navigation_status(self, msg):
+        with self.lock:
+            self.logic.navigation_status([(item.goal_id.id, item.goal_id.stamp.to_nsec(), item.status)
+                                          for item in msg.status_list])
 
     def arm_connection(self, msg):
         with self.lock:

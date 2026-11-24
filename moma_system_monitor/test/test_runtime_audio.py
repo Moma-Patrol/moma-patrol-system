@@ -136,7 +136,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_nmcli_requires_exact_active_ssid(self):
         self.assertTrue(self.ssid_probe("*:JXXT\n"))
-        for ssid in ("robotH3C_5G", "JXXT", "JXXT-guest", "my-JXXT", "JXXT ", ""):
+        for ssid in ("robotH3C_5G", "jxxt", "JXXT-guest", "my-JXXT", "JXXT ", ""):
             with self.subTest(ssid=ssid):
                 self.assertFalse(self.ssid_probe("*:" + ssid + "\n"))
 
@@ -170,6 +170,53 @@ class RuntimeTests(unittest.TestCase):
         def failed(*args, **kwargs):
             raise OSError("nmcli unavailable")
         self.assertFalse(upload_network_ready(True, 99, "test0", clock=lambda: 100, probe=failed))
+
+
+class NavigationTests(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+        self.logic = RuntimeAudio(self.events.append)
+
+    def test_historical_terminal_statuses_are_ignored_on_startup(self):
+        self.logic.navigation_status([('old', 1, 4), ('old2', 2, 3)])
+        self.assertEqual(self.events, [])
+
+    def test_aborted_is_announced_once_per_goal_and_new_goal_can_announce(self):
+        self.logic.navigation_goal('A', 10)
+        for _ in range(5):
+            self.logic.navigation_status([('A', 10, 4)])
+        self.logic.navigation_goal('B', 20)
+        self.logic.navigation_status([('A', 10, 4), ('B', 20, 4)])
+        self.assertEqual([event['goal_id'] for event in self.events], ['A', 'B'])
+        self.assertEqual(self.events[0]['event_id'], 'navigation-aborted:A')
+
+    def test_goal_observed_active_after_restart_can_announce(self):
+        self.logic.navigation_status([('history', 1, 4), ('current', 20, 1)])
+        self.logic.navigation_status([('history', 1, 4), ('current', 20, 4)])
+        self.assertEqual([event['goal_id'] for event in self.events], ['current'])
+
+    def test_success_preempt_reject_and_lost_do_not_use_status4_voice(self):
+        self.logic.navigation_goal('A', 10)
+        for status in (0, 1, 2, 3, 5, 6, 7, 8, 9):
+            self.logic.navigation_status([('A', 10, status)])
+        self.assertEqual(self.events, [])
+
+    def test_old_aborted_entry_does_not_announce_for_current_goal(self):
+        self.logic.navigation_goal('B', 20)
+        self.logic.navigation_status([('A', 10, 4), ('B', 20, 1)])
+        self.assertEqual(self.events, [])
+
+    def test_out_of_order_goal_cannot_replace_newer_goal(self):
+        self.logic.navigation_goal('B', 20)
+        self.logic.navigation_goal('A', 10)
+        self.logic.navigation_status([('A', 10, 4), ('B', 20, 4)])
+        self.assertEqual([event['goal_id'] for event in self.events], ['B'])
+
+    def test_newer_active_goal_replaces_previous_goal(self):
+        self.logic.navigation_goal('A', 10)
+        self.logic.navigation_status([('A', 10, 4), ('B', 20, 1)])
+        self.logic.navigation_status([('B', 20, 4)])
+        self.assertEqual([event['goal_id'] for event in self.events], ['B'])
 
 
 if __name__ == "__main__":

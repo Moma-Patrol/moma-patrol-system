@@ -7,6 +7,7 @@ find_package(catkin REQUIRED COMPONENTS
   dobot_v4_bringup
   message_generation
   nav_msgs
+  move_base_msgs
   rospy
   robot_audio_player
   sensor_msgs
@@ -42,6 +43,7 @@ catkin_package(
     dobot_v4_bringup
     message_runtime
     nav_msgs
+    move_base_msgs
     rospy
     robot_audio_player
     sensor_msgs
