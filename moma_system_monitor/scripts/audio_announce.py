@@ -11,7 +11,7 @@ import yaml
 
 from moma_system_monitor.msg import ComponentHealth, StartupState
 from moma_system_monitor.audio_logic import (
-    parse_robot_alarm_ids, parse_travel_error_codes, select_audio,
+    DetectorAudio, RecoveryEdges, parse_robot_alarm_ids, parse_travel_error_codes, select_audio,
 )
 from nav_msgs.msg import Odometry
 from robot_audio_player.srv import GetAudioStatus, PlayOnce
@@ -63,6 +63,9 @@ class AudioAnnouncer:
         self.event_files = self.config.get("event_files", {}) or {}
         self.startup_grace = float(self.config.get("startup_grace_seconds", 5.0))
         self.battery_max_gap = float(self.config.get("battery_max_gap_seconds", 2.0))
+        self.detector_audio = DetectorAudio(self.config.get("detect_recovery_samples", 2))
+        self.livox_audio = RecoveryEdges('livox_failed', 'livox_recovered',
+                                         self.config.get('livox_recovery_samples', 2))
         self._last_key = None
         self._queue = deque()
         self._queued_keys = set()
@@ -118,6 +121,9 @@ class AudioAnnouncer:
 
     def _startup_callback(self, message):
         with self._condition:
+            self.detector_audio.startup(message.stage_id, message.status)
+            if message.stage_id == 'environment':
+                self.livox_audio.reset()
             previous = self._stage
             if previous is None or (
                 message.stage_id, message.stage_started_at
@@ -181,6 +187,13 @@ class AudioAnnouncer:
     def _component_callback(self, message):
         name = message.name
         checks = set(message.failed_checks)
+        if name == "detector":
+            with self._condition:
+                event = self.detector_audio.observe(
+                    any(check.startswith("http:detect_health:") for check in checks))
+                if event:
+                    self._emit(event, ("detector", event, time.monotonic_ns()))
+            return
         if name == "robot":
             stage, event = "navigation_robot", "robot_alarm"
             # 复用监控的 GetErrorID 结果；查询失败或过期时保留急停状态。
@@ -190,12 +203,12 @@ class AudioAnnouncer:
             self._update_emergency("arm_emergency_stop", 1537 in alarm_ids)
             # 1537 已有专用提示，仅其他报警码触发通用机械臂异常播报。
             fault = bool(alarm_ids - {1537})
-        elif name == "detector":
-            stage, event = "application", "detect_service_failed"
-            fault = any(check.startswith("http:detect_health:") for check in checks)
         elif name in FAULT_RULES:
             stage, event, predicates = FAULT_RULES[name]
             fault = not checks.isdisjoint(predicates)
+            if name == 'livox':
+                # Node absence and low rate must not count as radar recovery.
+                fault = bool(checks)
         else:
             return
 
@@ -209,6 +222,15 @@ class AudioAnnouncer:
             if name == "localization_tf" and not (self._localization_ready or current > required):
                 return
             if name == "base_driver" and not (self._base_ready or current > required):
+                return
+            if name == 'livox':
+                if (fault and current == required and self._stage.status == StartupState.WAITING
+                        and time.monotonic() - self._stage_since < self.startup_grace):
+                    return
+                known_healthy = getattr(message, 'status', None) in (ComponentHealth.READY, ComponentHealth.HEALTHY)
+                event = self.livox_audio.observe(fault if fault or known_healthy else None)
+                if event:
+                    self._emit(event, ('lidar', event, time.monotonic_ns()))
                 return
             if not fault:
                 self._active_faults.discard(event)

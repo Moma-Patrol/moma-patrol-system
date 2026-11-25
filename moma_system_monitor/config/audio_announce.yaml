@@ -15,9 +15,13 @@ failed_file: startup_failed.mp3
 startup_grace_seconds: 5.0
 # BMS 正常持续发送电量。超过此间隔视为数据中断，重新计算连续低电量时间。
 battery_max_gap_seconds: 2.0
+# 系统 complete 就绪后启用检测服务异常/恢复播报，连续成功次数达到此值才确认恢复。
+detect_recovery_samples: 2
+livox_recovery_samples: 2
 event_files:
   realsense_failed: realsense_failed.mp3
   livox_failed: livox_failed.mp3
+  livox_recovered: livox_recovered.mp3
   mvs_failed: mvs_failed.mp3
   localization_wait_initial_pose: localization_wait_initial_pose.mp3
   localization_ready: localization_ready.mp3
@@ -29,6 +33,7 @@ event_files:
   base_emergency_stop: base_emergency_stop.mp3
   arm_emergency_stop: arm_emergency_stop.mp3
   detect_service_failed: detect_service_failed.mp3
+  detect_service_recovered: detect_service_recovered.mp3
   battery_low: battery_low.mp3
   base_driver_init_ready: base_driver_init_ready.mp3
   base_driver_init_failed: base_driver_init_failed.mp3

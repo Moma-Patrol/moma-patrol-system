@@ -5,6 +5,7 @@ required_ssid: JXXT
 network_poll_seconds: 2.0
 network_stable_samples: 2
 joy_topic: /joy_teleop/joy
+# 从 base_driver 初始化就绪后开始等待，初始化之前不播遥控连接/断开。
 joy_startup_seconds: 5.0
 # 仅影响连接播报，保留 teleop_joy_ctrl 原有控制超时。
 joy_timeout_seconds: 2.0

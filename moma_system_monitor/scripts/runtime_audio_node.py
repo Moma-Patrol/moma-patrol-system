@@ -13,6 +13,7 @@ from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool, String
 
 from moma_system_monitor.runtime_audio import RuntimeAudio, network_connected
+from moma_system_monitor.msg import StartupState
 
 
 class RuntimeAudioNode:
@@ -30,6 +31,7 @@ class RuntimeAudioNode:
                                   joy_timeout=float(config.get("joy_timeout_seconds", 2)),
                                   network_samples=int(config.get("network_stable_samples", 2)))
         self.subs = [
+            rospy.Subscriber("/moma_system/startup_state", StartupState, self.startup, queue_size=10),
             rospy.Subscriber(config.get("navigation_goal_topic", "/move_base/goal"),
                              MoveBaseActionGoal, self.navigation_goal, queue_size=30),
             rospy.Subscriber(config.get("navigation_status_topic", "/move_base/status"),
@@ -56,6 +58,14 @@ class RuntimeAudioNode:
     def joy(self, msg):
         with self.lock:
             self.logic.joy(msg.axes, msg.buttons)
+
+    def startup(self, msg):
+        with self.lock:
+            self.logic.startup(msg.stage_id, msg.status)
+            if msg.stage_id == "environment":
+                # Do not resend unacknowledged joystick events from an earlier startup.
+                self.pending_events = {key: value for key, value in self.pending_events.items()
+                                       if value[0].get("event") not in ("joy_connected", "joy_failed")}
 
     def navigation_goal(self, msg):
         with self.lock:

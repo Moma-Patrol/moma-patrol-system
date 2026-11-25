@@ -56,7 +56,7 @@ def upload_network_ready(connected, checked_at, interface, required_ssid="JXXT",
 class RuntimeAudio:
     def __init__(self, emit, clock=time.monotonic, joy_startup=5, joy_timeout=2, network_samples=2):
         self.emit, self.clock = emit, clock
-        self.started = clock()
+        self.joy_monitor_started_at = None
         self.joy_startup, self.joy_timeout = joy_startup, joy_timeout
         self.last_joy = None
         self.joy_state = None
@@ -74,6 +74,22 @@ class RuntimeAudio:
         self.navigation_goal_id = None
         self.navigation_goal_stamp = -1
         self.navigation_failed_goals = set()
+
+    def startup(self, stage_id, status):
+        if stage_id == "environment":
+            self.joy_monitor_started_at = None
+            self.joy_state = None
+            self.last_joy = None
+            return
+        stages = ("environment", "sensors", "localization", "base_driver",
+                  "navigation_robot", "application", "patrol", "complete")
+        base_ready = ((stage_id == "base_driver" and status in (3, 4))
+                      or (stage_id in stages and stages.index(stage_id) > stages.index("base_driver")))
+        if base_ready and self.joy_monitor_started_at is None:
+            self.joy_monitor_started_at = self.clock()
+            if self.last_joy is not None and 0 <= self.clock() - self.last_joy <= self.joy_timeout:
+                self.joy_state = True
+                self.event("joy_connected")
 
     def navigation_goal(self, goal_id, stamp):
         if not goal_id or stamp < self.navigation_goal_stamp:
@@ -105,19 +121,22 @@ class RuntimeAudio:
         if not axes or not buttons:
             return
         self.last_joy = self.clock()
+        if self.joy_monitor_started_at is None:
+            return
         if self.joy_state is not True:
             self.joy_state = True
             self.event("joy_connected")
 
     def tick(self):
         now = self.clock()
-        if self.last_joy is None:
-            failed = now - self.started >= self.joy_startup
-        else:
-            failed = now - self.last_joy > self.joy_timeout
-        if failed and self.joy_state is not False:
-            self.joy_state = False
-            self.event("joy_failed")
+        if self.joy_monitor_started_at is not None:
+            if self.joy_state is None:
+                failed = now - self.joy_monitor_started_at >= self.joy_startup
+            else:
+                failed = self.last_joy is None or now - self.last_joy > self.joy_timeout
+            if failed and self.joy_state is not False:
+                self.joy_state = False
+                self.event("joy_failed")
         if self.pending_arm and now - self.pending_arm["requested_at"] > 120:
             self.pending_arm = None
 

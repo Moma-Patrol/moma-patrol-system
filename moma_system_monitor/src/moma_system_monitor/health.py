@@ -33,6 +33,9 @@ class RobotSnapshot:
     error_ids: Tuple[int, ...] = ()
     error_last_time: float = 0.0
     error_error: str = ""
+    task_phase: str = "idle"
+    task_last_time: float = 0.0
+    task_error: str = ""
 
 
 @dataclass(frozen=True)
@@ -104,48 +107,6 @@ def probe_http(url, timeout_sec=2.0):
         )
     except (urllib_error.URLError, OSError, ValueError) as exc:
         return HttpSnapshot(reachable=False, error=str(exc))
-
-
-def should_auto_enable_robot(
-    robot,
-    now,
-    status_max_age_sec=3.0,
-    mode_max_age_sec=3.0,
-    error_max_age_sec=3.0,
-    last_attempt=0.0,
-    retry_interval_sec=2.0,
-):
-    """Guard automatic EnableRobot with fresh, safe read-only state."""
-
-    if robot is None or not robot.is_connected or robot.mode != 4:
-        return False
-    if robot.status_last_time <= 0.0:
-        return False
-    if (
-        status_max_age_sec > 0.0
-        and float(now) - float(robot.status_last_time) > float(status_max_age_sec)
-    ):
-        return False
-    if robot.mode_error or robot.mode_last_time <= 0.0:
-        return False
-    if (
-        mode_max_age_sec > 0.0
-        and float(now) - float(robot.mode_last_time) > float(mode_max_age_sec)
-    ):
-        return False
-    if robot.error_error or robot.error_last_time <= 0.0 or robot.error_ids:
-        return False
-    if (
-        error_max_age_sec > 0.0
-        and float(now) - float(robot.error_last_time) > float(error_max_age_sec)
-    ):
-        return False
-    if (
-        last_attempt > 0.0
-        and float(now) - float(last_attempt) < float(retry_interval_sec)
-    ):
-        return False
-    return True
 
 
 class HealthEvaluator:
@@ -379,10 +340,21 @@ class HealthEvaluator:
         status_flag_exempt_modes = set(
             int(mode) for mode in definition.get("status_flag_exempt_modes", [7, 8])
         )
+        disabled_idle = (definition.get("allow_disabled_when_idle", False)
+                         and robot.mode == 4 and mode_is_allowed
+                         and robot.task_phase in ("idle", "preparing", "disabling"))
         if not robot.is_enabled and not (
-            mode_is_allowed and robot.mode in status_flag_exempt_modes
+            disabled_idle or (mode_is_allowed and robot.mode in status_flag_exempt_modes)
         ):
             failures.append("robot:not_enabled")
+        if robot.task_phase == "executing" and robot.mode == 4 and "robot:not_enabled" not in failures:
+            failures.append("robot:not_enabled")
+        if robot.task_phase != "idle":
+            max_task_age = float(definition.get("task_state_max_age_sec", 3.0))
+            if robot.task_last_time <= 0 or (max_task_age > 0 and now - robot.task_last_time > max_task_age):
+                failures.append("robot_task:stale")
+        if robot.task_phase == "disable_failed":
+            failures.append("robot_task:disable_failed")
 
         error_max_age = float(definition.get("error_max_age_sec", 0.0))
         if robot.error_error:
@@ -404,11 +376,13 @@ class HealthEvaluator:
             return "robot status unavailable"
         mode = "unknown" if robot.mode is None else str(robot.mode)
         alarms = ",".join(str(error_id) for error_id in robot.error_ids) or "none"
-        return "connected={} enabled={} mode={} alarms={}".format(
+        return "connected={} enabled={} mode={} alarms={} task={} task_error={}".format(
             robot.is_connected,
             robot.is_enabled,
             mode,
             alarms,
+            robot.task_phase,
+            robot.task_error,
         )
 
 
