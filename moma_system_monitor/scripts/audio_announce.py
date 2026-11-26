@@ -18,7 +18,7 @@ from std_msgs.msg import Int32, String
 
 
 PATROL_EVENTS = {
-    "patrol_received", "patrol_arrived", "patrol_completed", "navigation_aborted",
+    "patrol_received", "patrol_arrived", "patrol_completed", "navigation_aborted", "arm_working",
     "navigation_recovered", "joy_connected", "joy_failed", "network_connected",
     "network_disconnected", "network_cached", "network_upload_resumed", "upload_completed",
 }

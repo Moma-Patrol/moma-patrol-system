@@ -37,6 +37,8 @@ event_files:
   battery_low: battery_low.mp3
   base_driver_init_ready: base_driver_init_ready.mp3
   base_driver_init_failed: base_driver_init_failed.mp3
+  # Every motion call triggers this event, independent of modes/alarm codes.
+  arm_working: arm_working.mp3
   patrol_received: patrol_received.mp3
   patrol_arrived: patrol_started.mp3
   patrol_completed: patrol_completed.mp3

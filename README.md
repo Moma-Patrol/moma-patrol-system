@@ -121,3 +121,11 @@ RealSense设备对外统一称“深度相机”，故障为“深度相机异�
 ## 2026-11-26 07机器人ServoJ兼容调整
 
 07当前运行目录为`/home/shansu/moma_test_http_ws/src/moma-patrol-system`。patrol不再将ServoJ的response.res非零作为中断任务依据；仍记录回执，正常返回后等待5.5秒。服务调用异常仍进入收尾下使能；任务开始EnableRobot、结束DisableRobot及其回执校验不变。未修改dobot_v4_bringup包。语音只移除机械臂通用报警及恢复，保留1537急停及解除、底盘急停及其他语音；monitor诊断规则不变。忽略ServoJ回执数值也意味着不能据此拦截真实的非零错误或证明运动完成。验证及加载步骤见原测试TXT末尾07章节。
+
+## 2026-11-26 07 CSV白光与逐动作作业播报
+
+patrol按CSV表头light_white_brightness读取0～255白光亮度，忽略light_white_on。每次拍照前设置white亮度和开关；成功后稳定0.3秒并等待新帧；调光最多3次、总等待默认3秒，任何失败或无效亮度只告警，继续原拍照、检测和持久上传，不缩减应有图片数。原图旁_capture.json记录本次白光请求结果。
+
+每次patrol发送机械臂运动请求都异步发布arm_working（含TEMP、关节/笛卡尔运动），复用既有MP3和事件去重；不等待播放，不恢复模式检查或错误码拦截。1537急停及解除保留，通用机械臂报警语音仍关闭；ServoJ保留5.5秒等待和任务使能/下使能，不修改dobot。
+
+start_all.sh在patrol前启动独立moma_light窗口，不新增光源健康/启动门槛；部署时禁用旧串口光源节点。当前工作目录/home/shansu/moma_test_http_ws/src/moma-patrol-system。未重启生产节点、未提交Git，加载和验收见原测试TXT最新章节。

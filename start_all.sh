@@ -159,6 +159,12 @@ python -m uvicorn detect_http.app:app --host 0.0.0.0 --port 8080 --log-level war
 tmux select-layout -t "${SESSION}:application" tiled
 monitor_wait_stage application 90
 
+# Optional light service; no light readiness gate is added to startup.
+# Do not also run teleop_joy_ctrl's light_serial_controller_node on /dev/light_port.
+tmux new-window -t "${SESSION}" -n light
+tmux send-keys -t "${SESSION}:light.0" \
+  "${ROS_SETUP} && roslaunch moma_light light.launch" C-m
+
 monitor_begin_stage patrol
 tmux new-window -t "${SESSION}" -n patrol
 tmux send-keys -t "${SESSION}:patrol.0" \

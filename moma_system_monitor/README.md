@@ -50,3 +50,9 @@ FIFO串行播放；同一event_id只入队一次，重发仍ACK。ACK表示播�
 audio_announce不再直接订阅/map_to_odom来播成功。localization阶段WAITING且缺/initialpose时播localization_wait_initial_pose；有本轮位姿但缺成功结果时播localization_wait_match一次；只有整个阶段READY/HEALTHY才播localization_ready一次。超时FAILED统一播localization_failed，晚到结果不绕过控制器失败锁存；按原完整启动流程重启monitor并重新初始化后才能恢复。
 
 RealSense对外故障/恢复音频统一叫深度相机，设备内部彩色/深度话题名保留。127项逻辑检查与27项隔离ROS/HTTP集成检查通过，临时测试脚本和Master11317清理；未操作实际机器人或播放扬声器。
+
+## 07 按运动请求恢复作业语音（2026-11-26）
+
+arm_working恢复为patrol业务事件，映射现有arm_working.mp3。patrol每次实际调用运动服务前发送独立动作UUID，包括TEMP、重复项点动作以及关节/笛卡尔模式；audio_announce沿用FIFO、event_id去重和单次播放，不等待模式反馈，也不向巡检返回控制条件。发布失败、缺失音频、播放失败或积压不能阻止运动、调光、拍照和上传；排队可能导致提示晚于实际动作。
+
+runtime_audio仍不识别机械臂模式，不恢复任务生命周期管理。1537急停与解除逻辑保持不变，robot_alarm/robot_alarm_recovered仍停用。此次没有新增光源失败/恢复播报、光源健康门槛或机械臂错误码拦截。
