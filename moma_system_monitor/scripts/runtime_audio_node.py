@@ -7,7 +7,6 @@ import time
 import rospy
 import yaml
 from actionlib_msgs.msg import GoalStatusArray
-from dobot_v4_bringup.msg import RobotStatus
 from move_base_msgs.msg import MoveBaseActionGoal
 from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool, String
@@ -37,10 +36,7 @@ class RuntimeAudioNode:
             rospy.Subscriber(config.get("navigation_status_topic", "/move_base/status"),
                              GoalStatusArray, self.navigation_status, queue_size=30),
             rospy.Subscriber(config.get("joy_topic", "/joy_teleop/joy"), Joy, self.joy, queue_size=10),
-            rospy.Subscriber("/dobot_v4_bringup/msg/RobotStatus", RobotStatus, self.arm_connection, queue_size=1),
-            rospy.Subscriber("/dobot_v4_bringup/msg/FeedInfo", String, self.arm_feedback, queue_size=1),
             rospy.Subscriber("/moma_system/upload_state", String, self.upload_state, queue_size=1),
-            rospy.Subscriber("/moma_system/patrol_audio_event", String, self.patrol_event, queue_size=30),
             rospy.Subscriber("/moma_system/audio_event_ack", String, self.ack, queue_size=30),
         ]
         self.timer = rospy.Timer(rospy.Duration(0.2), self.tick)
@@ -76,10 +72,6 @@ class RuntimeAudioNode:
             self.logic.navigation_status([(item.goal_id.id, item.goal_id.stamp.to_nsec(), item.status)
                                           for item in msg.status_list])
 
-    def arm_connection(self, msg):
-        with self.lock:
-            self.logic.arm_connection(msg.is_connected)
-
     def json_callback(self, msg, callback):
         try:
             value = json.loads(msg.data)
@@ -89,14 +81,8 @@ class RuntimeAudioNode:
         except (TypeError, ValueError) as exc:
             rospy.logwarn_throttle(5, "Runtime audio input ignored: %s", exc)
 
-    def arm_feedback(self, msg):
-        self.json_callback(msg, self.logic.arm_feedback)
-
     def upload_state(self, msg):
         self.json_callback(msg, self.logic.upload_state)
-
-    def patrol_event(self, msg):
-        self.json_callback(msg, self.logic.patrol_event)
 
     def tick(self, _event):
         with self.lock:

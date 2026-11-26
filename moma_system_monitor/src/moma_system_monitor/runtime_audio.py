@@ -1,4 +1,4 @@
-"""State changes for arm work, joystick heartbeat and the upload network."""
+"""State changes for navigation, joystick heartbeat and the upload network."""
 import ipaddress
 import subprocess
 import time
@@ -67,16 +67,17 @@ class RuntimeAudio:
         self.cached_announced = False
         self.upload_pending = 0
         self.upload_unfinished = 0
-        self.arm_connected = False
-        self.arm_connection_at = 0
-        self.controller_timer = None
-        self.pending_arm = None
         self.navigation_goal_id = None
         self.navigation_goal_stamp = -1
         self.navigation_failed_goals = set()
+        self.navigation_fault = False
+        self.navigation_failure_goal = None
+        self.navigation_failure_stamp = -1
+        self.startup_stage = None
 
     def startup(self, stage_id, status):
-        if stage_id == "environment":
+        previous_stage, self.startup_stage = self.startup_stage, stage_id
+        if stage_id == "environment" and previous_stage != "environment":
             self.joy_monitor_started_at = None
             self.joy_state = None
             self.last_joy = None
@@ -110,8 +111,17 @@ class RuntimeAudio:
         for goal_id, _stamp, status in statuses:
             if (status == 4 and goal_id == self.navigation_goal_id
                     and goal_id not in self.navigation_failed_goals):
-                self.navigation_failed_goals.add(goal_id)
+                # Only the current goal needs terminal deduplication; bound memory.
+                self.navigation_failed_goals = {goal_id}
+                self.navigation_fault = True
+                self.navigation_failure_goal = goal_id
+                self.navigation_failure_stamp = self.navigation_goal_stamp
                 self.event("navigation_aborted", "navigation-aborted:" + goal_id, goal_id=goal_id)
+            elif (status == 3 and goal_id == self.navigation_goal_id and self.navigation_fault
+                  and goal_id != self.navigation_failure_goal
+                  and self.navigation_goal_stamp >= self.navigation_failure_stamp):
+                self.navigation_fault = False
+                self.event('navigation_recovered', goal_id=goal_id)
 
     def event(self, kind, event_id=None, **fields):
         payload = dict(fields, event=kind, event_id=event_id or kind + ":" + uuid.uuid4().hex)
@@ -137,40 +147,6 @@ class RuntimeAudio:
             if failed and self.joy_state is not False:
                 self.joy_state = False
                 self.event("joy_failed")
-        if self.pending_arm and now - self.pending_arm["requested_at"] > 120:
-            self.pending_arm = None
-
-    def arm_connection(self, connected):
-        self.arm_connected = bool(connected)
-        self.arm_connection_at = self.clock()
-
-    def patrol_event(self, payload):
-        kind = payload.get("event")
-        operation = payload.get("operation_id")
-        if kind == "arm_work_requested" and operation:
-            self.pending_arm = dict(payload, requested_at=self.clock(), spoken=False)
-        elif (kind == "arm_work_finished" and self.pending_arm
-              and operation == self.pending_arm.get("operation_id")):
-            self.pending_arm = None
-
-    def arm_feedback(self, feedback):
-        timer = feedback.get("controller_timer")
-        if not isinstance(timer, (int, float)):
-            return
-        fresh = self.controller_timer is not None and timer > self.controller_timer
-        self.controller_timer = timer
-        pending = self.pending_arm
-        if (not fresh or not pending or pending["spoken"] or not self.arm_connected
-                or self.clock() - self.arm_connection_at > 3):
-            return
-        # 使用驱动直接提供的运行/点动状态，兼容已有两种控制路径。
-        running = (feedback.get("RunningStatus") == 1 or feedback.get("JogStatus") == 1
-                   or feedback.get("robot_mode") in (7, 8))
-        if running:
-            pending["spoken"] = True
-            self.event("arm_working", "arm-working:" + pending["operation_id"],
-                       task_id=pending.get("task_id"), point_id=pending.get("point_id"))
-
     def upload_state(self, payload):
         self.upload_pending = max(0, int(payload.get("pending", 0))) + max(0, int(payload.get("uploading", 0)))
         self.upload_unfinished = max(0, int(payload.get("unfinished", 0)))

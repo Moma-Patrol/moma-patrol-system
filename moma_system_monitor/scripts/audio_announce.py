@@ -11,16 +11,15 @@ import yaml
 
 from moma_system_monitor.msg import ComponentHealth, StartupState
 from moma_system_monitor.audio_logic import (
-    DetectorAudio, RecoveryEdges, parse_robot_alarm_ids, parse_travel_error_codes, select_audio,
+    RecoveryEdges, parse_robot_alarm_ids, parse_travel_error_codes, select_audio,
 )
-from nav_msgs.msg import Odometry
 from robot_audio_player.srv import GetAudioStatus, PlayOnce
 from std_msgs.msg import Int32, String
 
 
 PATROL_EVENTS = {
     "patrol_received", "patrol_arrived", "patrol_completed", "navigation_aborted",
-    "arm_working", "joy_connected", "joy_failed", "network_connected",
+    "navigation_recovered", "joy_connected", "joy_failed", "network_connected",
     "network_disconnected", "network_cached", "network_upload_resumed", "upload_completed",
 }
 
@@ -30,7 +29,7 @@ STAGES = (
     "navigation_robot", "application", "patrol", "complete",
 )
 
-# 复用 monitor 的结构化检查结果。RealSense 播报只看彩色图。
+# 复用 monitor 的结构化检查结果。深度相机检查彩色与深度数据。
 FAULT_RULES = {
     "realsense": ("sensors", "realsense_failed", (
         "topic:/camera/color/image_raw:no_data",
@@ -43,6 +42,7 @@ FAULT_RULES = {
     "mvs": ("sensors", "mvs_failed", (
         "node:/camera_stream_node:missing",
         "topic:/camera/image_raw:no_data", "topic:/camera/image_raw:stale",
+        "topic:/camera/image_raw:rate",
     )),
     "localization_tf": ("localization", "localization_tf_failed", (
         "tf:map->body:missing", "tf:map->body:no_data", "tf:map->body:stale",
@@ -63,9 +63,20 @@ class AudioAnnouncer:
         self.event_files = self.config.get("event_files", {}) or {}
         self.startup_grace = float(self.config.get("startup_grace_seconds", 5.0))
         self.battery_max_gap = float(self.config.get("battery_max_gap_seconds", 2.0))
-        self.detector_audio = DetectorAudio(self.config.get("detect_recovery_samples", 2))
-        self.livox_audio = RecoveryEdges('livox_failed', 'livox_recovered',
-                                         self.config.get('livox_recovery_samples', 2))
+        samples = self.config.get('recovery_samples', 2)
+        self.fault_audio = {
+            name: RecoveryEdges(event, event.replace('_failed', '_recovered'), samples)
+            for name, (_stage, event, _checks) in FAULT_RULES.items()
+        }
+        self.fault_audio['robot'] = RecoveryEdges('robot_alarm', 'robot_alarm_recovered', samples)
+        self.emergency_audio = {
+            name: RecoveryEdges(name, name + '_released', samples)
+            for name in ('base_emergency_stop', 'arm_emergency_stop')
+        }
+        self.battery_good_samples = 0
+        self.recovery_samples = max(1, int(samples))
+        self.playback_timeout = max(1.0, float(self.config.get('playback_timeout_seconds', 120)))
+        self.playback_retry_seconds = max(0.1, float(self.config.get('playback_retry_seconds', 1)))
         self._last_key = None
         self._queue = deque()
         self._queued_keys = set()
@@ -75,11 +86,8 @@ class AudioAnnouncer:
         self._stage_since = None
         self._base_ready = False
         self._localization_ready = False
-        self._last_localization_result = None
         self._startup_announced = set()
-        self._active_faults = set()
         # 独立记录急停边沿，不因启动阶段重置而对持续按下的急停重复播报。
-        self._emergency_active = set()
         self._emergency_sequence = 0
         self._last_battery_at = None
         self._low_battery_since = None
@@ -95,7 +103,6 @@ class AudioAnnouncer:
         self.subscriptions = [
             rospy.Subscriber("/moma_system/startup_state", StartupState, self._startup_callback, queue_size=1),
             rospy.Subscriber("/moma_system/component_health", ComponentHealth, self._component_callback, queue_size=30),
-            rospy.Subscriber("/map_to_odom", Odometry, self._localization_callback, queue_size=1),
             rospy.Subscriber("/battery", Int32, self._battery_callback, queue_size=10),
             rospy.Subscriber("/travel/error_code", String, self._travel_error_callback, queue_size=10),
             rospy.Subscriber("/moma_system/patrol_audio_event", String, self._patrol_callback, queue_size=30),
@@ -121,9 +128,6 @@ class AudioAnnouncer:
 
     def _startup_callback(self, message):
         with self._condition:
-            self.detector_audio.startup(message.stage_id, message.status)
-            if message.stage_id == 'environment':
-                self.livox_audio.reset()
             previous = self._stage
             if previous is None or (
                 message.stage_id, message.stage_started_at
@@ -133,20 +137,27 @@ class AudioAnnouncer:
                     self._base_ready = False
                     self._localization_ready = False
                     self._startup_announced.clear()
-                    self._active_faults.clear()
+                    for edges in self.fault_audio.values():
+                        edges.reset()
                     self._last_key = None
+                if message.stage_id == 'localization':
+                    self._localization_ready = False
             self._stage = message
             stage_id, status = message.stage_id, message.status
             ready = status in (StartupState.READY, StartupState.HEALTHY)
             failed = status == StartupState.FAILED
             specific_failure = ""
             if stage_id == "localization":
-                self._check_localization_ready()
-                if (status == StartupState.WAITING and not self._localization_ready
-                        and "initial_pose:topic:/initialpose:no_data" in message.waiting_for):
-                    self._startup_event("localization_wait_initial_pose")
-                if failed and not self._localization_ready:
-                    specific_failure = "localization_failed"
+                if ready:
+                    self._localization_ready = True
+                    self._startup_event('localization_ready')
+                elif status == StartupState.WAITING:
+                    if 'initial_pose:topic:/initialpose:no_data' in message.waiting_for:
+                        self._startup_event('localization_wait_initial_pose')
+                    elif 'localization_result:topic:/map_to_odom:no_data' in message.waiting_for:
+                        self._startup_event('localization_wait_match')
+                elif failed:
+                    specific_failure = 'localization_failed'
             if stage_id == "base_driver":
                 if ready:
                     self._base_ready = True
@@ -170,114 +181,86 @@ class AudioAnnouncer:
             self._startup_announced.add(event)
             self._emit(event, ("startup", event))
 
-    def _localization_callback(self, _message):
-        with self._condition:
-            self._last_localization_result = rospy.Time.now()
-            self._check_localization_ready()
-
-    def _check_localization_ready(self):
-        # 定位节点只在匹配成功时发布 /map_to_odom。用本阶段开始时间排除旧消息。
-        if (self._stage is not None and self._stage.stage_id == "localization"
-                and self._stage.status != StartupState.FAILED
-                and self._last_localization_result is not None
-                and self._last_localization_result >= self._stage.stage_started_at):
-            self._localization_ready = True
-            self._startup_event("localization_ready")
-
     def _component_callback(self, message):
         name = message.name
         checks = set(message.failed_checks)
-        if name == "detector":
-            with self._condition:
-                event = self.detector_audio.observe(
-                    any(check.startswith("http:detect_health:") for check in checks))
-                if event:
-                    self._emit(event, ("detector", event, time.monotonic_ns()))
-            return
-        if name == "robot":
-            stage, event = "navigation_robot", "robot_alarm"
-            # 复用监控的 GetErrorID 结果；查询失败或过期时保留急停状态。
+        if name == 'robot':
+            # Retain alarm/estop monitoring independently of arm enable management.
             alarm_ids = parse_robot_alarm_ids(checks)
-            if alarm_ids is None:
-                return
-            self._update_emergency("arm_emergency_stop", 1537 in alarm_ids)
-            # 1537 已有专用提示，仅其他报警码触发通用机械臂异常播报。
-            fault = bool(alarm_ids - {1537})
-        elif name in FAULT_RULES:
-            stage, event, predicates = FAULT_RULES[name]
-            fault = not checks.isdisjoint(predicates)
-            if name == 'livox':
-                # Node absence and low rate must not count as radar recovery.
-                fault = bool(checks)
-        else:
+            with self._condition:
+                if alarm_ids is None:
+                    self.emergency_audio['arm_emergency_stop'].observe(None)
+                    self.fault_audio['robot'].observe(None)
+                    return
+                self._update_emergency('arm_emergency_stop', 1537 in alarm_ids)
+                fault = bool(alarm_ids - {1537})
+                # An active estop is not an all-clear for another arm alarm.
+                healthy = not alarm_ids
+                event = self.fault_audio['robot'].observe(True if fault else False if healthy else None)
+                if event:
+                    self._emit(event, ('robot', event, time.monotonic_ns()))
             return
-
+        if name not in FAULT_RULES:
+            return
+        stage, _event, predicates = FAULT_RULES[name]
+        # Sensor health must include node, image validity and rate failures too.
+        fault = bool(checks) if name in ('livox', 'realsense', 'mvs') else not checks.isdisjoint(predicates)
         with self._condition:
             if self._stage is None or self._stage.stage_id not in STAGES:
                 return
-            current = STAGES.index(self._stage.stage_id)
-            required = STAGES.index(stage)
+            current, required = STAGES.index(self._stage.stage_id), STAGES.index(stage)
             if current < required:
                 return
-            if name == "localization_tf" and not (self._localization_ready or current > required):
+            if name == 'localization_tf' and not (self._localization_ready or current > required):
                 return
-            if name == "base_driver" and not (self._base_ready or current > required):
+            if name == 'base_driver' and not (self._base_ready or current > required):
                 return
-            if name == 'livox':
-                if (fault and current == required and self._stage.status == StartupState.WAITING
-                        and time.monotonic() - self._stage_since < self.startup_grace):
-                    return
-                known_healthy = getattr(message, 'status', None) in (ComponentHealth.READY, ComponentHealth.HEALTHY)
-                event = self.livox_audio.observe(fault if fault or known_healthy else None)
-                if event:
-                    self._emit(event, ('lidar', event, time.monotonic_ns()))
-                return
-            if not fault:
-                self._active_faults.discard(event)
-                return
-            if (current == required and self._stage.status == StartupState.WAITING
+            if (fault and current == required and self._stage.status == StartupState.WAITING
                     and time.monotonic() - self._stage_since < self.startup_grace):
                 return
-            if event not in self._active_faults:
-                self._active_faults.add(event)
-                # 故障恢复后可再次入队。每次故障使用独立的队列键。
-                self._emit(event, ("fault", event, time.monotonic()))
+            healthy = not checks and message.status in (ComponentHealth.READY, ComponentHealth.HEALTHY)
+            event = self.fault_audio[name].observe(True if fault else False if healthy else None)
+            if event:
+                self._emit(event, ('component', name, event, time.monotonic_ns()))
 
     def _travel_error_callback(self, message):
         codes = parse_travel_error_codes(message.data)
-        if codes is not None:
-            # 任一控制器返回 0x5442 即急停；两路有效且均无此码才解除。
-            self._update_emergency("base_emergency_stop", 0x5442 in codes)
+        self._update_emergency('base_emergency_stop', None if codes is None else 0x5442 in codes)
 
     def _update_emergency(self, event, active):
         with self._condition:
-            # 急停提示不等待启动阶段就绪，也不使用普通故障的启动宽限期。
-            if active and event not in self._emergency_active:
-                self._emergency_active.add(event)
-                # 序号保证即使连续两次边沿落在同一个计时器刻度内也不会丢播。
+            # Invalid/missing input never clears an emergency; two valid clears do.
+            change = self.emergency_audio[event].observe(active)
+            if change:
                 self._emergency_sequence += 1
-                self._emit(event, ("emergency", event, self._emergency_sequence))
-            elif not active:
-                self._emergency_active.discard(event)
+                self._emit(change, ('emergency', change, self._emergency_sequence))
 
     def _battery_callback(self, message):
         with self._condition:
             now = time.monotonic()
-            if (self._last_battery_at is None or
-                    now - self._last_battery_at > self.battery_max_gap):
+            if self._last_battery_at is None or now - self._last_battery_at > self.battery_max_gap:
                 self._low_battery_since = None
+                self.battery_good_samples = 0
             if not 0 <= message.data <= 100:
                 self._last_battery_at = self._low_battery_since = None
+                self.battery_good_samples = 0
                 return
             self._last_battery_at = now
             if message.data >= 5:
                 self._low_battery_since = None
-                self._low_battery_announced = False
-            elif self._low_battery_since is None:
-                self._low_battery_since = now
-            elif not self._low_battery_announced and now - self._low_battery_since >= 10.0:
-                self._low_battery_announced = True
-                self._emit("battery_low", ("battery", self._low_battery_since))
+                if self._low_battery_announced:
+                    self.battery_good_samples += 1
+                    if self.battery_good_samples >= self.recovery_samples:
+                        self._low_battery_announced = False
+                        self.battery_good_samples = 0
+                        self._emit('battery_recovered', ('battery-recovered', time.monotonic_ns()))
+            else:
+                self.battery_good_samples = 0
+                if self._low_battery_since is None:
+                    self._low_battery_since = now
+                elif not self._low_battery_announced and now - self._low_battery_since >= 10:
+                    self._low_battery_announced = True
+                    self._emit('battery_low', ('battery', self._low_battery_since))
 
     def _patrol_callback(self, message):
         try:
@@ -329,35 +312,42 @@ class AudioAnnouncer:
                 file_path, key = self._queue.popleft()
                 self._queued_keys.discard(key)
 
-            while not self._shutting_down and not rospy.is_shutdown():
+            deadline = time.monotonic() + self.playback_timeout
+            failures = 0
+            while not self._shutting_down and not rospy.is_shutdown() and time.monotonic() < deadline:
                 try:
                     played = self.play_once(file_path)
                     if not played.accepted:
-                        rospy.logwarn_throttle(
-                            5.0,
-                            "Audio announcement waiting for player: %s",
-                            played.message,
-                        )
-                        rospy.sleep(0.2)
+                        rospy.logwarn_throttle(5.0, 'Audio player not accepting announcement: %s', played.message)
+                        rospy.sleep(self.playback_retry_seconds)
                         continue
-                    rospy.loginfo("Audio announcement: %s (%s)", key, file_path)
-                    self._wait_for_completion(played.task_id)
-                    break
+                    if self._wait_for_completion(played.task_id, deadline):
+                        break
+                    failures += 1
+                    if failures >= 2:
+                        rospy.logerr('Audio playback failed twice; skipping announcement: %s', file_path)
+                        break
                 except (rospy.ServiceException, rospy.ROSException) as exc:
-                    rospy.logwarn_throttle(
-                        5.0, "Audio announcement unavailable: %s", exc
-                    )
-                    rospy.sleep(0.2)
+                    rospy.logwarn_throttle(5.0, 'Audio announcement unavailable: %s', exc)
+                rospy.sleep(self.playback_retry_seconds)
+            else:
+                if not self._shutting_down and not rospy.is_shutdown():
+                    rospy.logerr('Audio announcement timed out: %s', file_path)
 
-    def _wait_for_completion(self, task_id):
-        while not self._shutting_down and not rospy.is_shutdown():
+    def _wait_for_completion(self, task_id, deadline):
+        while not self._shutting_down and not rospy.is_shutdown() and time.monotonic() < deadline:
             try:
                 status = self.audio_status(task_id)
-                if not status.found or status.state in ("FINISHED", "FAILED", "STOPPED"):
-                    return
+                if not status.found:
+                    return False
+                if status.state == 'FINISHED':
+                    return True
+                if status.state in ('FAILED', 'STOPPED'):
+                    return False
             except (rospy.ServiceException, rospy.ROSException) as exc:
-                rospy.logwarn_throttle(5.0, "Audio status unavailable: %s", exc)
+                rospy.logwarn_throttle(5.0, 'Audio status unavailable: %s', exc)
             rospy.sleep(0.1)
+        return False
 
     def _shutdown(self):
         with self._condition:

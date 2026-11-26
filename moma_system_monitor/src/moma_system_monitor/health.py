@@ -1,6 +1,7 @@
 """ROS-independent component health evaluation."""
 
 import json
+import math
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 from dataclasses import dataclass, field
@@ -23,19 +24,9 @@ class TopicSnapshot:
 
 @dataclass(frozen=True)
 class RobotSnapshot:
-    status_last_time: float = 0.0
-    status_rate_hz: float = 0.0
-    is_connected: bool = False
-    is_enabled: bool = False
-    mode: Optional[int] = None
-    mode_last_time: float = 0.0
-    mode_error: str = ""
     error_ids: Tuple[int, ...] = ()
     error_last_time: float = 0.0
     error_error: str = ""
-    task_phase: str = "idle"
-    task_last_time: float = 0.0
-    task_error: str = ""
 
 
 @dataclass(frozen=True)
@@ -57,6 +48,7 @@ class ComponentSnapshot:
     tf_last_times: Dict[Tuple[str, str], float] = field(default_factory=dict)
     http: Dict[str, HttpSnapshot] = field(default_factory=dict)
     robot: Optional[RobotSnapshot] = None
+    topic_epochs: Dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -141,6 +133,11 @@ class HealthEvaluator:
                 failures.append("topic:{}:no_data".format(topic_name))
                 continue
 
+            if topic.get('since_stage'):
+                epoch = snapshot.topic_epochs.get(topic_name)
+                if epoch is None or observation.last_time < epoch:
+                    failures.append("topic:{}:no_data".format(topic_name))
+                    continue
             age = max(0.0, float(now) - float(observation.last_time))
             observations.append((age, float(observation.rate_hz)))
             if topic.get("once", False):
@@ -298,64 +295,8 @@ class HealthEvaluator:
     @staticmethod
     def _evaluate_robot(definition, robot, now):
         if robot is None:
-            return [
-                "robot_status:no_data",
-                "robot_mode:no_data",
-                "robot_error:no_data",
-            ]
-
+            return ['robot_error:no_data']
         failures = []
-        status_max_age = float(definition.get("status_max_age_sec", 0.0))
-        status_min_rate = float(definition.get("status_min_rate_hz", 0.0))
-        if robot.status_last_time <= 0.0:
-            failures.append("robot_status:no_data")
-        else:
-            status_age = max(0.0, float(now) - float(robot.status_last_time))
-            if status_max_age > 0.0 and status_age > status_max_age:
-                failures.append("robot_status:stale")
-            if status_min_rate > 0.0 and robot.status_rate_hz < status_min_rate:
-                failures.append("robot_status:rate")
-            if not robot.is_connected:
-                failures.append("robot:disconnected")
-
-        mode_max_age = float(definition.get("mode_max_age_sec", 0.0))
-        mode_is_allowed = False
-        if robot.mode_error:
-            failures.append("robot_mode:query_failed")
-        elif robot.mode is None or robot.mode_last_time <= 0.0:
-            failures.append("robot_mode:no_data")
-        else:
-            mode_age = max(0.0, float(now) - float(robot.mode_last_time))
-            if mode_max_age > 0.0 and mode_age > mode_max_age:
-                failures.append("robot_mode:stale")
-            allowed_modes = set(int(mode) for mode in definition.get("allowed_modes", []))
-            mode_is_allowed = not allowed_modes or int(robot.mode) in allowed_modes
-            if not mode_is_allowed:
-                failures.append("robot:mode:{}:not_allowed".format(robot.mode))
-
-        # The bundled driver reports RobotStatus.is_enable only for idle
-        # mode 5. Running and single-move modes 7/8 are also enabled states,
-        # so a valid allowed mode is authoritative while the status flag is
-        # false during motion.
-        status_flag_exempt_modes = set(
-            int(mode) for mode in definition.get("status_flag_exempt_modes", [7, 8])
-        )
-        disabled_idle = (definition.get("allow_disabled_when_idle", False)
-                         and robot.mode == 4 and mode_is_allowed
-                         and robot.task_phase in ("idle", "preparing", "disabling"))
-        if not robot.is_enabled and not (
-            disabled_idle or (mode_is_allowed and robot.mode in status_flag_exempt_modes)
-        ):
-            failures.append("robot:not_enabled")
-        if robot.task_phase == "executing" and robot.mode == 4 and "robot:not_enabled" not in failures:
-            failures.append("robot:not_enabled")
-        if robot.task_phase != "idle":
-            max_task_age = float(definition.get("task_state_max_age_sec", 3.0))
-            if robot.task_last_time <= 0 or (max_task_age > 0 and now - robot.task_last_time > max_task_age):
-                failures.append("robot_task:stale")
-        if robot.task_phase == "disable_failed":
-            failures.append("robot_task:disable_failed")
-
         error_max_age = float(definition.get("error_max_age_sec", 0.0))
         if robot.error_error:
             failures.append("robot_error:query_failed")
@@ -374,16 +315,9 @@ class HealthEvaluator:
     def _robot_detail(robot):
         if robot is None:
             return "robot status unavailable"
-        mode = "unknown" if robot.mode is None else str(robot.mode)
         alarms = ",".join(str(error_id) for error_id in robot.error_ids) or "none"
-        return "connected={} enabled={} mode={} alarms={} task={} task_error={}".format(
-            robot.is_connected,
-            robot.is_enabled,
-            mode,
-            alarms,
-            robot.task_phase,
-            robot.task_error,
-        )
+        return "alarm_monitor_only alarms={} query_error={}".format(alarms, robot.error_error)
+
 
 
 def merge_failed_checks(results: Iterable[HealthResult]):
@@ -391,3 +325,15 @@ def merge_failed_checks(results: Iterable[HealthResult]):
     for result in results:
         checks.extend("{}:{}".format(result.name, check) for check in result.failed_checks)
     return checks
+
+
+def validate_initialization_pose(stamp, now, stage_started, frame_id, position, quaternion):
+    """Validate an initialization input/result against this startup generation."""
+    values = (stamp, now, stage_started) + tuple(position) + tuple(quaternion)
+    if len(position) != 3 or len(quaternion) != 4 or not all(math.isfinite(float(v)) for v in values):
+        return False
+    if stage_started <= 0 or stamp <= 0 or stamp < stage_started or stamp > now + 0.5 or now - stamp > 5:
+        return False
+    if str(frame_id).lstrip('/') != 'map':
+        return False
+    return abs(sum(float(v) ** 2 for v in quaternion) - 1.0) <= 0.1

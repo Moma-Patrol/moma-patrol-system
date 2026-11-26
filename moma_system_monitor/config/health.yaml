@@ -12,7 +12,7 @@ stages:
   - id: localization
     name: 定位系统启动
     timeout_sec: 60
-    components: [fast_lio, global_localization, localization_tf, initial_pose]
+    components: [fast_lio, global_localization, localization_tf, initial_pose, localization_result]
   - id: base_driver
     name: 移动底盘启动
     timeout_sec: 30
@@ -24,7 +24,7 @@ stages:
   - id: application
     name: 应用节点启动
     timeout_sec: 60
-    components: [http_bridge, detector]
+    components: [http_bridge]
   - id: patrol
     name: 巡检节点启动
     timeout_sec: 10
@@ -42,8 +42,8 @@ components:
     critical: false
     nodes: [/camera/realsense2_camera_manager, /camera/realsense2_camera]
     metadata:
-      - "末端相机彩色话题: /camera/color/image_raw"
-      - "末端相机深度话题: /camera/depth/image_rect_raw"
+      - "深度相机彩色图话题: /camera/color/image_raw"
+      - "深度相机深度图话题: /camera/depth/image_rect_raw"
       - "相机身份校验: frame_id 必须包含 camera_color/camera_depth"
     topics:
       - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_color}
@@ -87,9 +87,15 @@ components:
   initial_pose:
     critical: true
     topics:
-      - {name: /initialpose, type: geometry_msgs/PoseWithCovarianceStamped, once: true}
+      - {name: /initialpose, type: geometry_msgs/PoseWithCovarianceStamped, once: true, since_stage: localization, initialization_pose: true}
     metadata:
-      - "一次性检查: 必须收到至少一条 /initialpose"
+      - "本轮初始化必须收到有效 /initialpose"
+  localization_result:
+    critical: true
+    topics:
+      - {name: /map_to_odom, type: nav_msgs/Odometry, once: true, since_stage: localization, initialization_pose: true}
+    metadata:
+      - "本轮地图匹配成功结果；默认TF不能替代，运行中不按此低频话题超时报警"
   base_driver:
     critical: true
     metadata:
@@ -109,27 +115,12 @@ components:
       - {name: /move_base/status, type: actionlib_msgs/GoalStatusArray, max_age_sec: 10.0, min_rate_hz: 0.01, action_failure_statuses: [4, 5, 9], action_failure_max_age_sec: 300.0}
   robot:
     critical: true
-    nodes: [/CRRobot, /cr5_robot, /cr10_robot]
-    any_node: true
     services:
-      - /dobot_v4_bringup/srv/RobotMode
       - /dobot_v4_bringup/srv/GetErrorID
-      - /dobot_v4_bringup/srv/EnableRobot
     robot_status:
-      topics:
-        - {name: /dobot_v4_bringup/msg/RobotStatus, type: dobot_v4_bringup/RobotStatus}
-      mode_service: /dobot_v4_bringup/srv/RobotMode
+      # Alarm/estop monitoring only; never query modes or command enable.
       error_service: /dobot_v4_bringup/srv/GetErrorID
-      # 监控只读，不再自动使能；使能由巡检任务持有。
-      auto_enable: false
-      allow_disabled_when_idle: true
-      task_state_max_age_sec: 3.0
-      status_max_age_sec: 3.0
-      status_min_rate_hz: 0.1
-      mode_max_age_sec: 3.0
       error_max_age_sec: 3.0
-      allowed_modes: [4, 5, 7, 8]
-      status_flag_exempt_modes: [7, 8]
   http_bridge:
     critical: true
     nodes: [/http_ros_flask_node, /http_ros_worker_node]
@@ -139,22 +130,6 @@ components:
     services:
       - /robot/report/data
       - /robot/complete
-  detector:
-    critical: true
-    metadata:
-      - "检测健康接口: GET http://127.0.0.1:8080/health"
-      - "检测接口: POST http://127.0.0.1:8080/detect"
-      - "前置条件: mvs相机已就绪"
-    http_checks:
-      - name: detect_health
-        url: http://127.0.0.1:8080/health
-        timeout_sec: 2.0
-        expected_status: 200
-        json_field: code
-        expected_value: "0"
-    topics:
-      - {name: /camera/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: ''}
-      # - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_depth}
   patrol_dependencies:
     critical: false
     nodes: [/patrol_node]

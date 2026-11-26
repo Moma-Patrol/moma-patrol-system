@@ -30,40 +30,6 @@ class RecoveryEdges:
         return None
 
 
-class DetectorAudio:
-    """Runtime HTTP failure/recovery edges, armed only after full startup."""
-    def __init__(self, recovery_samples=2):
-        self.recovery_samples = max(1, int(recovery_samples))
-        self.initialized = False
-        self.failed = False
-        self.good_samples = 0
-
-    def startup(self, stage_id, status):
-        if stage_id == "environment":
-            self.initialized = False
-            self.failed = False
-            self.good_samples = 0
-        elif stage_id == "complete" and status in (3, 4):
-            # Latch readiness: a later DEGRADED state must not mute alarms.
-            self.initialized = True
-
-    def observe(self, fault):
-        if not self.initialized:
-            return None
-        if fault:
-            self.good_samples = 0
-            if not self.failed:
-                self.failed = True
-                return "detect_service_failed"
-        elif self.failed:
-            self.good_samples += 1
-            if self.good_samples >= self.recovery_samples:
-                self.failed = False
-                self.good_samples = 0
-                return "detect_service_recovered"
-        return None
-
-
 def parse_travel_error_codes(text):
     """Return both wheel-controller codes, or None for an unknown payload.
 
