@@ -68,7 +68,6 @@ class AudioAnnouncer:
             name: RecoveryEdges(event, event.replace('_failed', '_recovered'), samples)
             for name, (_stage, event, _checks) in FAULT_RULES.items()
         }
-        self.fault_audio['robot'] = RecoveryEdges('robot_alarm', 'robot_alarm_recovered', samples)
         self.emergency_audio = {
             name: RecoveryEdges(name, name + '_released', samples)
             for name in ('base_emergency_stop', 'arm_emergency_stop')
@@ -185,20 +184,13 @@ class AudioAnnouncer:
         name = message.name
         checks = set(message.failed_checks)
         if name == 'robot':
-            # Retain alarm/estop monitoring independently of arm enable management.
+            # Only arm emergency-stop announcements remain; ignore other alarm IDs.
             alarm_ids = parse_robot_alarm_ids(checks)
             with self._condition:
                 if alarm_ids is None:
                     self.emergency_audio['arm_emergency_stop'].observe(None)
-                    self.fault_audio['robot'].observe(None)
                     return
                 self._update_emergency('arm_emergency_stop', 1537 in alarm_ids)
-                fault = bool(alarm_ids - {1537})
-                # An active estop is not an all-clear for another arm alarm.
-                healthy = not alarm_ids
-                event = self.fault_audio['robot'].observe(True if fault else False if healthy else None)
-                if event:
-                    self._emit(event, ('robot', event, time.monotonic_ns()))
             return
         if name not in FAULT_RULES:
             return

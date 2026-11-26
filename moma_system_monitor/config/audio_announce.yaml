@@ -30,7 +30,7 @@ event_files:
   localization_failed: localization_failed.mp3
   localization_tf_failed: localization_tf_failed.mp3
   base_driver_failed: base_driver_failed.mp3
-  robot_alarm: robot_alarm.mp3
+  # 仅保留急停及解除播报；机械臂其他错误码不触发语音。
   # 底盘任一 Error_code 为 0x5442；机械臂有效报警码包含 1537。
   base_emergency_stop: base_emergency_stop.mp3
   arm_emergency_stop: arm_emergency_stop.mp3
@@ -52,7 +52,6 @@ event_files:
   mvs_recovered: mvs_recovered.mp3
   localization_tf_recovered: localization_tf_recovered.mp3
   base_driver_recovered: base_driver_recovered.mp3
-  robot_alarm_recovered: robot_alarm_recovered.mp3
   arm_emergency_stop_released: arm_emergency_stop_released.mp3
   base_emergency_stop_released: base_emergency_stop_released.mp3
   battery_recovered: battery_recovered.mp3
