@@ -2,6 +2,7 @@
 """ROS adapter for the MOMA startup state machine and health evaluator."""
 
 from collections import deque
+import json
 import threading
 import time
 
@@ -11,8 +12,7 @@ import rospy
 import tf2_ros
 import yaml
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
-from dobot_v4_bringup.msg import RobotStatus
-from dobot_v4_bringup.srv import EnableRobot, GetErrorID, RobotMode
+from dobot_v4_bringup.srv import GetErrorID
 
 from moma_system_monitor.msg import ComponentHealth, StartupState
 from moma_system_monitor.monitor_core import MonitorCore
@@ -98,39 +98,18 @@ class TopicRuntime:
 
 
 class RobotRuntime:
+    """Read-only, validated alarm snapshots; no arm lifecycle state."""
     def __init__(self):
-        self.status = TopicRuntime()
-        self.is_connected = False
-        self.is_enabled = False
-        self.mode = None
-        self.mode_last_time = 0.0
-        self.mode_error = ""
         self.error_ids = ()
         self.error_last_time = 0.0
-        self.error_error = ""
+        self.error_error = ''
         self.lock = threading.Lock()
-
-    def record_status(self, message, now):
-        with self.lock:
-            self.status.record(now)
-            self.is_connected = bool(message.is_connected)
-            self.is_enabled = bool(message.is_enable)
-
-    def record_mode(self, mode, now):
-        with self.lock:
-            self.mode = int(mode)
-            self.mode_last_time = float(now)
-            self.mode_error = ""
-
-    def record_mode_error(self, error):
-        with self.lock:
-            self.mode_error = str(error)
 
     def record_errors(self, error_ids, now):
         with self.lock:
-            self.error_ids = tuple(int(error_id) for error_id in error_ids)
+            self.error_ids = tuple(sorted({int(value) for value in error_ids if int(value) != 0}))
             self.error_last_time = float(now)
-            self.error_error = ""
+            self.error_error = ''
 
     def record_error_query_error(self, error):
         with self.lock:
@@ -138,21 +117,9 @@ class RobotRuntime:
 
     def snapshot(self):
         from moma_system_monitor.health import RobotSnapshot
-
         with self.lock:
-            status = self.status.snapshot()
-            return RobotSnapshot(
-                status_last_time=status.last_time,
-                status_rate_hz=status.rate_hz,
-                is_connected=self.is_connected,
-                is_enabled=self.is_enabled,
-                mode=self.mode,
-                mode_last_time=self.mode_last_time,
-                mode_error=self.mode_error,
-                error_ids=self.error_ids,
-                error_last_time=self.error_last_time,
-                error_error=self.error_error,
-            )
+            return RobotSnapshot(error_ids=self.error_ids, error_last_time=self.error_last_time,
+                                 error_error=self.error_error)
 
 
 class TfRuntime:
@@ -175,18 +142,14 @@ class SystemMonitor:
         self.master = rosgraph.Master("/moma_system_monitor")
         self.condition = threading.Condition()
         self.stage_started_ros_time = rospy.Time(0)
+        self.topic_epochs = {}
+        self.topic_ros_epochs = {}
         self.topic_runtime = {}
         self.topic_definitions = {}
         self.subscribers = []
         self.robot_runtime = RobotRuntime()
-        self.robot_status_topic = ""
-        self.robot_mode_service = ""
         self.robot_error_service = ""
-        self.robot_enable_service = ""
-        self.robot_mode_proxy = None
         self.robot_error_proxy = None
-        self.robot_enable_proxy = None
-        self.robot_enable_last_attempt = 0.0
         self.robot_probe_lock = threading.Lock()
         self.robot_probe_inflight = False
         self.tf_runtime = {}
@@ -239,38 +202,12 @@ class SystemMonitor:
         if not robot_config:
             return
 
-        topics = robot_config.get("topics", [])
-        if topics:
-            self.robot_status_topic = topics[0]["name"]
-            self.subscribers.append(
-                rospy.Subscriber(
-                    self.robot_status_topic,
-                    RobotStatus,
-                    self._robot_status_callback,
-                    queue_size=1,
-                )
-            )
-        self.robot_mode_service = robot_config.get(
-            "mode_service", "/dobot_v4_bringup/srv/RobotMode"
-        )
         self.robot_error_service = robot_config.get(
-            "error_service", "/dobot_v4_bringup/srv/GetErrorID"
-        )
-        self.robot_enable_service = robot_config.get(
-            "enable_service", "/dobot_v4_bringup/srv/EnableRobot"
-        )
-        self.robot_mode_proxy = rospy.ServiceProxy(self.robot_mode_service, RobotMode)
+            'error_service', '/dobot_v4_bringup/srv/GetErrorID')
         self.robot_error_proxy = rospy.ServiceProxy(self.robot_error_service, GetErrorID)
-        if robot_config.get("auto_enable", False):
-            self.robot_enable_proxy = rospy.ServiceProxy(
-                self.robot_enable_service, EnableRobot
-            )
-
-    def _robot_status_callback(self, message):
-        self.robot_runtime.record_status(message, time.monotonic())
 
     def _start_robot_probe(self):
-        if self.robot_mode_proxy is None or self.robot_error_proxy is None:
+        if self.robot_error_proxy is None:
             return
         with self.robot_probe_lock:
             if self.robot_probe_inflight:
@@ -292,64 +229,37 @@ class SystemMonitor:
 
     def _probe_robot_controller_once(self):
 
-        now = time.monotonic()
-        try:
-            rospy.wait_for_service(self.robot_mode_service, timeout=0.05)
-            response = self.robot_mode_proxy()
-            self.robot_runtime.record_mode(int(response.res), now)
-        except Exception as exc:
-            self.robot_runtime.record_mode_error(exc)
-
         try:
             rospy.wait_for_service(self.robot_error_service, timeout=0.05)
             response = self.robot_error_proxy()
-            self.robot_runtime.record_errors(response.error_id, now)
+            # res=0 才是有效报警查询；失败回执不可被当作急停解除或无报警。
+            if int(response.res) != 0:
+                raise RuntimeError("GetErrorID failed: res={}".format(response.res))
+            self.robot_runtime.record_errors(response.error_id, time.monotonic())
         except Exception as exc:
             self.robot_runtime.record_error_query_error(exc)
-
-        self._auto_enable_robot_if_needed(now)
-
-    def _auto_enable_robot_if_needed(self, now):
-        definition = self.config.get("components", {}).get("robot", {})
-        robot_config = definition.get("robot_status") or definition.get("robot") or {}
-        if self.robot_enable_proxy is None or not robot_config.get("auto_enable", False):
-            return
-
-        from moma_system_monitor.health import should_auto_enable_robot
-
-        retry_interval = float(robot_config.get("enable_retry_sec", 2.0))
-        robot = self.robot_runtime.snapshot()
-        if not should_auto_enable_robot(
-            robot,
-            now,
-            status_max_age_sec=float(robot_config.get("status_max_age_sec", 3.0)),
-            mode_max_age_sec=float(robot_config.get("mode_max_age_sec", 3.0)),
-            error_max_age_sec=float(robot_config.get("error_max_age_sec", 3.0)),
-            last_attempt=self.robot_enable_last_attempt,
-            retry_interval_sec=retry_interval,
-        ):
-            return
-
-        self.robot_enable_last_attempt = float(now)
-        try:
-            rospy.wait_for_service(self.robot_enable_service, timeout=0.05)
-            response = self.robot_enable_proxy()
-            result = int(response.res)
-            if result == 0:
-                rospy.loginfo_throttle(
-                    5.0, "Auto enable requested for the disabled robot"
-                )
-            else:
-                rospy.logwarn_throttle(
-                    5.0, "Auto EnableRobot failed with response %s", result
-                )
-        except Exception as exc:
-            rospy.logwarn_throttle(5.0, "Auto EnableRobot call failed: %s", exc)
 
     def _topic_callback(self, message, topic_name):
         now = time.monotonic()
         with self.condition:
             definition = self.topic_definitions.get(topic_name, {})
+            if definition.get('since_stage'):
+                if topic_name not in self.topic_epochs:
+                    return
+                if definition.get('initialization_pose'):
+                    from moma_system_monitor.health import validate_initialization_pose
+                    try:
+                        pose = message.pose.pose
+                        valid = validate_initialization_pose(
+                            message.header.stamp.to_sec(), rospy.Time.now().to_sec(),
+                            self.topic_ros_epochs[topic_name], message.header.frame_id,
+                            (pose.position.x, pose.position.y, pose.position.z),
+                            (pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w))
+                    except (AttributeError, TypeError, ValueError, OverflowError):
+                        valid = False
+                    if not valid:
+                        rospy.logwarn_throttle(5, 'Ignoring old/invalid initialization pose: %s', topic_name)
+                        return
             failure_statuses = tuple(
                 int(status)
                 for status in definition.get("action_failure_statuses", [])
@@ -362,7 +272,7 @@ class SystemMonitor:
             self.condition.notify_all()
 
     def _read_graph(self):
-        from moma_system_monitor.health import ComponentSnapshot
+        from moma_system_monitor.health import ComponentSnapshot, probe_http
 
         self._start_robot_probe()
         try:
@@ -393,6 +303,13 @@ class SystemMonitor:
                 for topic in definition.get("topics", [])
                 if topic["name"] in self.topic_runtime
             }
+            http_snapshots = {}
+            for check in definition.get("http_checks", []):
+                check_name = str(check.get("name") or check.get("url") or "unnamed")
+                http_snapshots[check_name] = probe_http(
+                    check.get("url", ""),
+                    check.get("timeout_sec", 2.0),
+                )
             actions = {
                 action
                 for action in definition.get("actions", [])
@@ -426,7 +343,9 @@ class SystemMonitor:
                 actions=actions,
                 tfs=tfs,
                 tf_last_times=tf_last_times,
+                http=http_snapshots,
                 robot=self.robot_runtime.snapshot() if name == "robot" else None,
+                topic_epochs=dict(self.topic_epochs),
             )
         return snapshots
 
@@ -446,10 +365,18 @@ class SystemMonitor:
 
     def begin_stage(self, request):
         with self.condition:
-            state = self.core.begin_stage(request.stage_id, time.monotonic())
+            now = time.monotonic()
+            state = self.core.begin_stage(request.stage_id, now)
             accepted = state.status != "FAILED"
             if accepted:
                 self.stage_started_ros_time = rospy.Time.now()
+                if request.stage_id == 'environment':
+                    self.topic_epochs.clear()
+                    self.topic_ros_epochs.clear()
+                for name, definition in self.topic_definitions.items():
+                    if definition.get('since_stage') == request.stage_id:
+                        self.topic_epochs[name] = now
+                        self.topic_ros_epochs[name] = self.stage_started_ros_time.to_sec()
             self._publish_state(state)
             self.condition.notify_all()
         return BeginStageResponse(accepted=accepted, message=state.error or state.stage_name)

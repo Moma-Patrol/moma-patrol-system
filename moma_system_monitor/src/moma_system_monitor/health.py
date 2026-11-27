@@ -1,5 +1,9 @@
 """ROS-independent component health evaluation."""
 
+import json
+import math
+from urllib import error as urllib_error
+from urllib import request as urllib_request
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, Optional, Set, Tuple
 
@@ -20,16 +24,17 @@ class TopicSnapshot:
 
 @dataclass(frozen=True)
 class RobotSnapshot:
-    status_last_time: float = 0.0
-    status_rate_hz: float = 0.0
-    is_connected: bool = False
-    is_enabled: bool = False
-    mode: Optional[int] = None
-    mode_last_time: float = 0.0
-    mode_error: str = ""
     error_ids: Tuple[int, ...] = ()
     error_last_time: float = 0.0
     error_error: str = ""
+
+
+@dataclass(frozen=True)
+class HttpSnapshot:
+    reachable: bool = False
+    status_code: int = 0
+    payload: object = None
+    error: str = ""
 
 
 @dataclass
@@ -41,7 +46,9 @@ class ComponentSnapshot:
     actions: Set[str] = field(default_factory=set)
     tfs: Set[Tuple[str, str]] = field(default_factory=set)
     tf_last_times: Dict[Tuple[str, str], float] = field(default_factory=dict)
+    http: Dict[str, HttpSnapshot] = field(default_factory=dict)
     robot: Optional[RobotSnapshot] = None
+    topic_epochs: Dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -57,46 +64,41 @@ class HealthResult:
     metadata: list = field(default_factory=list)
 
 
-def should_auto_enable_robot(
-    robot,
-    now,
-    status_max_age_sec=3.0,
-    mode_max_age_sec=3.0,
-    error_max_age_sec=3.0,
-    last_attempt=0.0,
-    retry_interval_sec=2.0,
-):
-    """Guard automatic EnableRobot with fresh, safe read-only state."""
+def probe_http(url, timeout_sec=2.0):
+    """Fetch a JSON health endpoint without raising transport exceptions."""
 
-    if robot is None or not robot.is_connected or robot.mode != 4:
-        return False
-    if robot.status_last_time <= 0.0:
-        return False
-    if (
-        status_max_age_sec > 0.0
-        and float(now) - float(robot.status_last_time) > float(status_max_age_sec)
-    ):
-        return False
-    if robot.mode_error or robot.mode_last_time <= 0.0:
-        return False
-    if (
-        mode_max_age_sec > 0.0
-        and float(now) - float(robot.mode_last_time) > float(mode_max_age_sec)
-    ):
-        return False
-    if robot.error_error or robot.error_last_time <= 0.0 or robot.error_ids:
-        return False
-    if (
-        error_max_age_sec > 0.0
-        and float(now) - float(robot.error_last_time) > float(error_max_age_sec)
-    ):
-        return False
-    if (
-        last_attempt > 0.0
-        and float(now) - float(last_attempt) < float(retry_interval_sec)
-    ):
-        return False
-    return True
+    request = urllib_request.Request(
+        url,
+        headers={"Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib_request.urlopen(request, timeout=float(timeout_sec)) as response:
+            raw_payload = response.read().decode("utf-8")
+            try:
+                payload = json.loads(raw_payload)
+            except (TypeError, ValueError):
+                payload = None
+            return HttpSnapshot(
+                reachable=True,
+                status_code=int(response.status),
+                payload=payload,
+            )
+    except urllib_error.HTTPError as exc:
+        payload = None
+        try:
+            raw_payload = exc.read().decode("utf-8")
+            payload = json.loads(raw_payload)
+        except (TypeError, ValueError, OSError):
+            pass
+        return HttpSnapshot(
+            reachable=True,
+            status_code=int(exc.code),
+            payload=payload,
+            error=str(exc),
+        )
+    except (urllib_error.URLError, OSError, ValueError) as exc:
+        return HttpSnapshot(reachable=False, error=str(exc))
 
 
 class HealthEvaluator:
@@ -131,6 +133,11 @@ class HealthEvaluator:
                 failures.append("topic:{}:no_data".format(topic_name))
                 continue
 
+            if topic.get('since_stage'):
+                epoch = snapshot.topic_epochs.get(topic_name)
+                if epoch is None or observation.last_time < epoch:
+                    failures.append("topic:{}:no_data".format(topic_name))
+                    continue
             age = max(0.0, float(now) - float(observation.last_time))
             observations.append((age, float(observation.rate_hz)))
             if topic.get("once", False):
@@ -198,6 +205,38 @@ class HealthEvaluator:
             if action not in snapshot.actions:
                 failures.append("action:{}:missing".format(action))
 
+        for check in definition.get("http_checks", []):
+            check_name = str(check.get("name") or check.get("url") or "unnamed")
+            observation = snapshot.http.get(check_name)
+            if observation is None or not observation.reachable:
+                failures.append("http:{}:unreachable".format(check_name))
+                continue
+
+            expected_status = check.get("expected_status")
+            if expected_status is not None and observation.status_code != int(expected_status):
+                failures.append(
+                    "http:{}:status:expected={}:actual={}".format(
+                        check_name,
+                        expected_status,
+                        observation.status_code,
+                    )
+                )
+
+            json_field = check.get("json_field")
+            if json_field:
+                payload = observation.payload
+                actual = payload.get(json_field) if isinstance(payload, dict) else None
+                expected_value = check.get("expected_value")
+                if str(actual) != str(expected_value):
+                    failures.append(
+                        "http:{}:{}:expected={}:actual={}".format(
+                            check_name,
+                            json_field,
+                            expected_value,
+                            actual,
+                        )
+                    )
+
         for tf in definition.get("tf", []):
             pair = (tf["parent"], tf["child"])
             if pair not in snapshot.tfs:
@@ -256,53 +295,8 @@ class HealthEvaluator:
     @staticmethod
     def _evaluate_robot(definition, robot, now):
         if robot is None:
-            return [
-                "robot_status:no_data",
-                "robot_mode:no_data",
-                "robot_error:no_data",
-            ]
-
+            return ['robot_error:no_data']
         failures = []
-        status_max_age = float(definition.get("status_max_age_sec", 0.0))
-        status_min_rate = float(definition.get("status_min_rate_hz", 0.0))
-        if robot.status_last_time <= 0.0:
-            failures.append("robot_status:no_data")
-        else:
-            status_age = max(0.0, float(now) - float(robot.status_last_time))
-            if status_max_age > 0.0 and status_age > status_max_age:
-                failures.append("robot_status:stale")
-            if status_min_rate > 0.0 and robot.status_rate_hz < status_min_rate:
-                failures.append("robot_status:rate")
-            if not robot.is_connected:
-                failures.append("robot:disconnected")
-
-        mode_max_age = float(definition.get("mode_max_age_sec", 0.0))
-        mode_is_allowed = False
-        if robot.mode_error:
-            failures.append("robot_mode:query_failed")
-        elif robot.mode is None or robot.mode_last_time <= 0.0:
-            failures.append("robot_mode:no_data")
-        else:
-            mode_age = max(0.0, float(now) - float(robot.mode_last_time))
-            if mode_max_age > 0.0 and mode_age > mode_max_age:
-                failures.append("robot_mode:stale")
-            allowed_modes = set(int(mode) for mode in definition.get("allowed_modes", []))
-            mode_is_allowed = not allowed_modes or int(robot.mode) in allowed_modes
-            if not mode_is_allowed:
-                failures.append("robot:mode:{}:not_allowed".format(robot.mode))
-
-        # The bundled driver reports RobotStatus.is_enable only for idle
-        # mode 5. Running and single-move modes 7/8 are also enabled states,
-        # so a valid allowed mode is authoritative while the status flag is
-        # false during motion.
-        status_flag_exempt_modes = set(
-            int(mode) for mode in definition.get("status_flag_exempt_modes", [7, 8])
-        )
-        if not robot.is_enabled and not (
-            mode_is_allowed and robot.mode in status_flag_exempt_modes
-        ):
-            failures.append("robot:not_enabled")
-
         error_max_age = float(definition.get("error_max_age_sec", 0.0))
         if robot.error_error:
             failures.append("robot_error:query_failed")
@@ -321,14 +315,9 @@ class HealthEvaluator:
     def _robot_detail(robot):
         if robot is None:
             return "robot status unavailable"
-        mode = "unknown" if robot.mode is None else str(robot.mode)
         alarms = ",".join(str(error_id) for error_id in robot.error_ids) or "none"
-        return "connected={} enabled={} mode={} alarms={}".format(
-            robot.is_connected,
-            robot.is_enabled,
-            mode,
-            alarms,
-        )
+        return "alarm_monitor_only alarms={} query_error={}".format(alarms, robot.error_error)
+
 
 
 def merge_failed_checks(results: Iterable[HealthResult]):
@@ -336,3 +325,15 @@ def merge_failed_checks(results: Iterable[HealthResult]):
     for result in results:
         checks.extend("{}:{}".format(result.name, check) for check in result.failed_checks)
     return checks
+
+
+def validate_initialization_pose(stamp, now, stage_started, frame_id, position, quaternion):
+    """Validate an initialization input/result against this startup generation."""
+    values = (stamp, now, stage_started) + tuple(position) + tuple(quaternion)
+    if len(position) != 3 or len(quaternion) != 4 or not all(math.isfinite(float(v)) for v in values):
+        return False
+    if stage_started <= 0 or stamp <= 0 or stamp < stage_started or stamp > now + 0.5 or now - stamp > 5:
+        return False
+    if str(frame_id).lstrip('/') != 'map':
+        return False
+    return abs(sum(float(v) ** 2 for v in quaternion) - 1.0) <= 0.1

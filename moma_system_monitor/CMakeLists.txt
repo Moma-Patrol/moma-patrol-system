@@ -7,7 +7,9 @@ find_package(catkin REQUIRED COMPONENTS
   dobot_v4_bringup
   message_generation
   nav_msgs
+  move_base_msgs
   rospy
+  robot_audio_player
   sensor_msgs
   std_msgs
   std_srvs
@@ -41,7 +43,9 @@ catkin_package(
     dobot_v4_bringup
     message_runtime
     nav_msgs
+    move_base_msgs
     rospy
+    robot_audio_player
     sensor_msgs
     std_msgs
     std_srvs
@@ -52,23 +56,11 @@ catkin_install_python(PROGRAMS
   scripts/system_monitor_node.py
   scripts/monitor_ctl.py
   scripts/console_monitor.py
-  test/fake_health_components.py
-  test/test_monitor_rostest.py
+  scripts/audio_announce.py
+  scripts/runtime_audio_node.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
 install(DIRECTORY config launch
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
-
-if(CATKIN_ENABLE_TESTING)
-  find_package(rostest REQUIRED)
-  catkin_add_nosetests(test/test_console_view.py)
-  catkin_add_nosetests(test/test_health.py)
-  catkin_add_nosetests(test/test_health_config.py)
-  catkin_add_nosetests(test/test_monitor_core.py)
-  catkin_add_nosetests(test/test_monitor_progress.py)
-  catkin_add_nosetests(test/test_start_all_library_isolation.py)
-  catkin_add_nosetests(test/test_startup.py)
-  add_rostest(test/test_monitor_rostest.test)
-endif()

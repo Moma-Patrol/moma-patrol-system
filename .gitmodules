@@ -40,11 +40,9 @@
 [submodule "patrol"]
 	path = patrol
 	url = https://github.com/Moma-Patrol/patrol.git
-	branch = master
 [submodule "ros_http_bridge"]
 	path = ros_http_bridge
 	url = https://github.com/Moma-Patrol/ros_http_bridge.git
-	branch = main
 [submodule "teleop_joy_ctrl"]
 	path = teleop_joy_ctrl
 	url = https://github.com/Moma-Patrol/teleop_joy_ctrl.git
@@ -52,11 +50,9 @@
 [submodule "demonstrate"]
 	path = demonstrate
 	url = https://github.com/Moma-Patrol/demonstrate.git
-	branch = main
-[submodule "detect"]
-	path = detect
-	url = https://github.com/Moma-Patrol/detect.git
-	branch = main
+[submodule "detect_http"]
+	path = detect_http
+	url = git@github.com:Moma-Patrol/detect_http.git
 [submodule "moma_perception"]
 	path = moma_perception
 	url = https://github.com/Moma-Patrol/moma_perception.git
@@ -66,3 +62,6 @@
 [submodule "3rd/mvs"]
 	path = 3rd/mvs
 	url = https://github.com/Moma-Patrol/mvs.git
+[submodule "robot_audio_player"]
+	path = robot_audio_player
+	url = git@github.com:Moma-Patrol/robot_audio_player.git

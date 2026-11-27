@@ -7,27 +7,27 @@ stages:
     components: [ros_master]
   - id: sensors
     name: 传感器启动
-    timeout_sec: 90.0
+    timeout_sec: 30
     components: [realsense, livox, mvs]
   - id: localization
     name: 定位系统启动
-    timeout_sec: 120.0
-    components: [fast_lio, global_localization, localization_tf, initial_pose]
+    timeout_sec: 60
+    components: [fast_lio, global_localization, localization_tf, initial_pose, localization_result]
   - id: base_driver
     name: 移动底盘启动
-    timeout_sec: 60.0
+    timeout_sec: 30
     components: [base_driver]
   - id: navigation_robot
     name: 导航与机械臂启动
-    timeout_sec: 90.0
+    timeout_sec: 30
     components: [navigation, robot]
   - id: application
     name: 应用节点启动
-    timeout_sec: 90.0
-    components: [http_bridge, detector]
+    timeout_sec: 60
+    components: [http_bridge]
   - id: patrol
     name: 巡检节点启动
-    timeout_sec: 60.0
+    timeout_sec: 10
     components: [patrol_dependencies]
   - id: complete
     name: 系统就绪
@@ -39,11 +39,11 @@ components:
     critical: true
     nodes: []
   realsense:
-    critical: true
+    critical: false
     nodes: [/camera/realsense2_camera_manager, /camera/realsense2_camera]
     metadata:
-      - "末端相机彩色话题: /camera/color/image_raw"
-      - "末端相机深度话题: /camera/depth/image_rect_raw"
+      - "深度相机彩色图话题: /camera/color/image_raw"
+      - "深度相机深度图话题: /camera/depth/image_rect_raw"
       - "相机身份校验: frame_id 必须包含 camera_color/camera_depth"
     topics:
       - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_color}
@@ -66,8 +66,8 @@ components:
     critical: true
     nodes: [/laserMapping]
     metadata:
-      - "三维地图: $(find fast_lio)/PCD/scans.pcd"
-      - "二维地图: $(find fast_lio)/PCD/scans.yaml"
+      - "三维地图: $(find fast_lio)/PCD/scans_bogie_fac.pcd"
+      - "二维地图: $(find fast_lio)/PCD/scans_bogie_fac.yaml"
       - "定位配置: $(find lm_bringup)/config/mid360_localize.yaml"
     topics:
       - {name: /Odometry, type: nav_msgs/Odometry, max_age_sec: 3.0, min_rate_hz: 0.1}
@@ -87,9 +87,15 @@ components:
   initial_pose:
     critical: true
     topics:
-      - {name: /initialpose, type: geometry_msgs/PoseWithCovarianceStamped, once: true}
+      - {name: /initialpose, type: geometry_msgs/PoseWithCovarianceStamped, once: true, since_stage: localization, initialization_pose: true}
     metadata:
-      - "一次性检查: 必须收到至少一条 /initialpose"
+      - "本轮初始化必须收到有效 /initialpose"
+  localization_result:
+    critical: true
+    topics:
+      - {name: /map_to_odom, type: nav_msgs/Odometry, once: true, since_stage: localization, initialization_pose: true}
+    metadata:
+      - "本轮地图匹配成功结果；默认TF不能替代，运行中不按此低频话题超时报警"
   base_driver:
     critical: true
     metadata:
@@ -109,26 +115,12 @@ components:
       - {name: /move_base/status, type: actionlib_msgs/GoalStatusArray, max_age_sec: 10.0, min_rate_hz: 0.01, action_failure_statuses: [4, 5, 9], action_failure_max_age_sec: 300.0}
   robot:
     critical: true
-    nodes: [/CRRobot, /cr5_robot, /cr10_robot]
-    any_node: true
     services:
-      - /dobot_v4_bringup/srv/RobotMode
       - /dobot_v4_bringup/srv/GetErrorID
-      - /dobot_v4_bringup/srv/EnableRobot
     robot_status:
-      topics:
-        - {name: /dobot_v4_bringup/msg/RobotStatus, type: dobot_v4_bringup/RobotStatus}
-      mode_service: /dobot_v4_bringup/srv/RobotMode
+      # Alarm/estop monitoring only; never query modes or command enable.
       error_service: /dobot_v4_bringup/srv/GetErrorID
-      enable_service: /dobot_v4_bringup/srv/EnableRobot
-      auto_enable: true
-      enable_retry_sec: 2.0
-      status_max_age_sec: 3.0
-      status_min_rate_hz: 0.1
-      mode_max_age_sec: 3.0
       error_max_age_sec: 3.0
-      allowed_modes: [5, 7, 8]
-      status_flag_exempt_modes: [7, 8]
   http_bridge:
     critical: true
     nodes: [/http_ros_flask_node, /http_ros_worker_node]
@@ -138,20 +130,8 @@ components:
     services:
       - /robot/report/data
       - /robot/complete
-  detector:
-    critical: true
-    nodes: [/detect_node]
-    metadata:
-      - "检测服务: /detectPic"
-      - "检测配置: detect/config/detect.yaml"
-      - "前置条件: 末端 RealSense 彩色/深度图已就绪"
-    topics:
-      - {name: /camera/color/image_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_color}
-      - {name: /camera/depth/image_rect_raw, type: sensor_msgs/Image, max_age_sec: 3.0, min_rate_hz: 0.1, frame_id_contains: camera_depth}
-    services:
-      - /detectPic
   patrol_dependencies:
-    critical: true
+    critical: false
     nodes: [/patrol_node]
     metadata:
       - "巡检控制接口: /robot/start"

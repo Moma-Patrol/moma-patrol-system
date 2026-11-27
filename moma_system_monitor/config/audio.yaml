@@ -1,0 +1,14 @@
+volume: 85
+interval_seconds: 2.0
+loop_enabled: false
+loop_file: robot_safety_notice_beeps_05s.mp3
+audio_dir: "$(find robot_audio_player)/audio"
+audio_sink: ""
+unmute: true
+history_limit: 100
+ffplay: ffplay
+ffprobe: ffprobe
+pactl: pactl
+probe_timeout: 15.0
+pulse_timeout: 5.0
+stop_timeout: 3.0

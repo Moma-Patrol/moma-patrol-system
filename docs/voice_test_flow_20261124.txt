@@ -1,0 +1,740 @@
+【2026-11-26 07最新：CSV白光失败继续、每次机械臂运动均播报】
+最新验收以本文末“07 CSV白光与逐动作语音验收”为准；覆盖旧arm_working停用说明。保留上一批ServoJ非零不中断与1537急停。
+
+【2026-11-26 07最新覆盖说明：ServoJ回执与机械臂语音】
+优先执行本文末“07机器人ServoJ与机械臂语音验收”。旧章节关于ServoJ非零回执中断任务、机械臂通用报警/恢复播报的预期已被本节覆盖；1537急停及解除播报保留。
+
+【2026-11-26 本批增补：深度相机、定位初始化、图片采集时间】
+当前验收还需执行本文末同名章节；它补充前一批机械臂简化/生产网/故障恢复，不撤回前一批修改。旧“彩色相机恢复”文案改为深度相机；仅初始位姿+TF即就绪的旧判断不再适用。旧队列历史图片时间不自动改写。
+
+【2026-11-26 当前版本说明】
+请优先执行本文末“机械臂简化、停止detect健康监测与全语音恢复验收”章节。
+前文均保留为历史记录；旧arm_lifecycle、模式4/5/7/8检查、arm_task_state、下使能重试、detect健康监测、JXXT旧播报文案及已删除测试脚本命令不再作为当前预期。
+当前仍保留机械臂GetErrorID急停和错误码监测；生产网实际SSID仍为大写JXXT。
+
+语音播报测试流程（单机）
+日期：2026-11-24；最新补充：2026-11-25
+
+项目：/home/shansu/moma_github_ws/src/moma-patrol-system
+本次补充：图片全部上传后再报管控中心完成、完成通知持久重试、monitor 导航状态4按目标去重。之前的机械臂、遥控、网络、图片缓存验收保留。
+当前配置：29 种事件播报，加 9 段原有启动播报，共 38 段配置音频。
+2026-11-25说明：已完成验证后，按要求删除本会话涉及的测试和试听代码及构建引用。
+旧章节中的自动化/试听脚本命令只保留为历史执行记录，不再是可运行入口。
+当前手工验收请重点参照第三、四、十、十一、十三、十四节。测试步骤和记录本身继续保留。
+本次仅修改文件；没有执行 git add、git commit 或 git push，原暂存内容保留。
+
+一、先验证代码，不运行运动驱动、不真实播放音频
+
+每个 SSH 终端先加载：
+  unset LD_LIBRARY_PATH LD_PRELOAD
+  source /home/shansu/moma_github_ws/devel/setup.bash
+
+1. 运行状态测试：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/test_runtime_audio.py
+预期：25 项测试 OK。
+
+2. 上传队列测试：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/ros_http_bridge/test/test_upload_queue.py
+预期：28 项测试 OK。测试使用临时目录和本地模拟服务器，覆盖 A 失败 -> B 成功 -> A 重试、失败延迟、程序恢复、队列中途为空和最后一张仍在上传。
+
+3. 检测接口与入队测试（使用检测环境，不加载真实模型）：
+  /home/shansu/miniconda3/envs/detection/bin/python -B /home/shansu/moma_github_ws/src/moma-patrol-system/detect_http/tests/test_upload_queue_api.py
+预期：7 项测试 OK。错误路径测试会输出“detect 请求失败”“已跳过 reportData”等日志，最后的 OK 才是测试结论。
+
+巡检链路附加检查：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/patrol/tests/test_upload_lifecycle.py
+预期：9 项测试 OK，确认检测请求携带本轮 run_id、保留检测结果、结束标记重试、完成统计冻结、旧HTTP回退落盘，以及机械臂作业起止事件配对。
+
+4. 实际 ROS 节点间隔离集成测试：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/voice_integration_check.py
+预期：输出九行 PASS，覆盖：
+  - 遥控初始化超时 -> 接通 -> 心跳中断。
+  - 本次机械臂作业请求 + 新的运动反馈 -> 只触发一次作业播报。
+  - 网络断开暂停上传 -> 网络恢复 -> A 失败 -> B 成功 -> A 重试成功。
+  - 最后图片回执成功后产生一次上传完成播报，并收到播报器 ACK。
+  - 历史导航终态忽略；同目标状态4重复只播一次，新目标可再播。
+  - 全部图片成功后才请求 completed；首次失败后实际重启测试上传进程，仍能重试成功。
+  - ROS /robot/complete 返回持久登记状态，重试保持相同统计/结束时间。
+该测试使用独立 ROS Master 11313、临时数据库、本地模拟回执服务器和假播放器。
+测试完成或异常退出时清理自身进程。若 11313 已占用，先确认是否有另一份此测试仍在运行。
+
+二、试听音频和播报入口
+
+直接试听全部 36 段配置音频：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --files
+
+逐条模拟 27 种播报入口：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --all
+
+单独试听新增事件示例：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event arm_working
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event joy_connected
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event network_cached
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event upload_completed
+
+列出全部名称：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --list
+
+以上使用独立 ROS Master 11312，启动真实播放器和新播报器，声音由机器人扬声器输出。
+--all 的新增运行事件由测试脚本直接送入播报入口；实际事件来源由第一节集成测试及后面的实机步骤验证。
+PASS/FINISHED 表示播放进程完成，还需人工确认听到的文案、音量、清晰度。
+Ctrl+C 可以中止。端口占用时可加 --port 11314。
+
+三、加载到正式系统
+
+代码文件更新后，旧 Python 进程仍运行旧代码。
+本次没有自动重启正式服务；请在机器人空闲、当前任务已结束时按平时方式重启系统。
+
+完整启动命令：
+  bash /home/shansu/moma_github_ws/src/moma-patrol-system/start_all.sh
+
+注意：此脚本会重建 robot tmux 会话并启动整套系统。若只重启部分进程，需要同时重启：
+  - 监控 launch：它现在同时启动 moma_runtime_audio。
+  - audio_announce 语音播报节点。
+  - ros_http_bridge 主进程及其子进程。
+  - detect_http 的 uvicorn 进程。
+  - patrol 节点。
+
+新增 Python 脚本已设为可执行，当前工作区可从源码启动；部署到 install 空间时应重新 catkin 编译/安装。
+
+检查节点与状态：
+  rosnode list
+  rostopic echo /moma_system/network_state
+  rostopic echo /moma_system/upload_state
+  curl -s http://127.0.0.1:8080/uploads/status | python3 -m json.tool
+
+检测响应含义：
+  accepted=true、queued=true、reported=false：检测成功，图片和结果已持久入队，等待后台上传。
+  只有服务器 HTTP 成功且 JSON code=0，后台才把该项计为 done。
+
+四、实机逐项验收
+
+A. 遥控连接
+1. 底盘初始化就绪后有有效 /joy_teleop/joy 消息，应播一次“遥控连接成功”；就绪前已有新鲜消息时，在就绪后播。
+2. 底盘初始化就绪前不播遥控连接/未连接；就绪后开始等待5秒，始终无有效消息才播一次“遥控连接未成功，请检查遥控器”。
+3. 已连接后消息中断超过 2 秒，应播一次未连接；恢复后再播一次连接成功。
+4. 摇杆静置且消息持续发布时，不应反复播报。
+观察：rostopic hz /joy_teleop/joy
+本机 F710 接收器配置 autorepeat_rate=100。必须实测遥控器关机后 Joy 是否停止；如果接收器仍以 100Hz 重复旧数据，当前判据代表 Joy 链路在线，不能据此证明无线手柄本体在线，需要记录该情况补充设备反馈。拔下接收器可验证话题中断路径。
+播报超时 2 秒不改变原 teleop_joy_ctrl 的 0.5 秒控制超时。
+
+B. 机械臂作业
+1. 下发一个正常单机巡检项点。
+2. patrol 发出本次 arm_work_requested，驱动 FeedInfo 出现新鲜的运行/点动反馈后，播一次“机械臂作业中，请注意安全”。
+3. 同一动作中的连续反馈、轨迹分段不应重复播。
+4. 仅空闲、仅上使能、控制器断开、冻结的旧反馈均不应触发。
+5. 分别验收当前使用的关节和笛卡尔控制方式。
+观察：
+  rostopic echo /moma_system/patrol_audio_event
+  rostopic echo /dobot_v4_bringup/msg/FeedInfo
+  rostopic echo /dobot_v4_bringup/msg/RobotStatus
+动作运行提示针对 patrol 发起的作业，不自动把手动拖动解释为巡检作业。
+
+C. 上传队列与完成播报
+1. 下发一个含 2～3 个正式项点的小任务。
+2. 检测完成后允许队列暂时为零，巡检尚未结束图片入队时不能播“全部上传完毕”。
+3. 最后一张图片被取出上传时，pending 可以为零，但 uploading=1，此时不能播完成。
+4. 最后一个 HTTP 成功回执到达，并且本任务 closed=1、uploaded=expected=enqueued>0、complete=true 时，播一次“本任务图片已全部上传完毕”。
+5. 反复查看状态或重启上传器，不应重复产生同一任务的完成事件。
+
+状态字段：
+  pending：排队及等待重试的项。
+  uploading：当前正在上传的项。
+  blocked：图片缺失/权限等需要处理的项，仍未完成。
+  unfinished：以上三项之和。
+  missing_images：任务声明的应有图片数与实际入队数之间的缺口。
+  tasks[].complete：该任务是否确实全部上传成功。
+只看 pending=0 或 unfinished=0 都不足以判断整任务结束。
+
+失败回队尾优先使用第一节本地模拟服务器测试，预期上传顺序 A -> B -> A；无需把测试图发到真实管控中心。
+
+D. 网络、缓存和恢复补传
+网络接口配置：
+  /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/config/runtime_audio.yaml
+默认监控 wlp3s0，2 秒检查一次，连续两次确认状态变化。只认可实际 SSID 严格等于大写 JXXT（区分大小写），其他网络一律不就绪。
+同时检查目标 Wi-Fi 的实际 SSID=JXXT、连接状态及有效 IPv4；有线机器人内网、其他热点及 Mihomo 虚拟网卡都不能代替。
+网络连接正常但上报服务不可达时，上传会失败重试，不会错误声称系统网卡断开。
+
+1. 连接大写 JXXT 并取得有效 IP、连续确认后，播一次“已连接 JXXT 网络”。
+2. 无待传图片时离开 JXXT（包括切到其他热点），应播“JXXT 网络未连接”。
+3. 有待传图片时离开 JXXT，应播“JXXT 网络未连接，图像数据已在本地缓存”，图片继续保留。
+4. 断网后才生成待传图片，也应补播一次缓存提示。
+5. 重新连接 JXXT，有积压且实际开始补传后，播一次“已重新连接 JXXT 网络，缓存数据恢复上传”。
+6. 重新连接 JXXT 但没有积压，播目标网络连接成功，不播补传。
+7. 短时间抖动不应连续刷屏播报。
+网络断连操作请在机器人本机终端或能保留的有线控制连接上进行，恢复同一网卡后继续查看状态。
+查看状态：
+  nmcli -g GENERAL.STATE,IP4.ADDRESS device show wlp3s0
+  rostopic echo /moma_system/network_state
+
+E. 重启恢复
+1. 在本任务已经 closed、还有 pending 项时停止并重启上传器，待传项应保留。
+2. 恢复网络后继续补传，成功后只生成一次该任务完成事件。
+3. 排队项可立即领取；进程意外退出时正在上传的项具有最长约 120 秒租约，租约到期后重新领取，避免两个进程重复处理同一项。
+4. 如果图片文件被人为删除，对应项应进入 blocked，不应播“全部上传完毕”。
+
+默认持久数据目录：
+  /home/shansu/moma_github_ws/var/report_uploads
+  queue.sqlite3：任务、重试、成功记录和待送达播报事件。
+  images/：后台上传使用的持久图片副本。
+MOMA_UPLOAD_DIR 可覆盖目录；若覆盖，patrol、detect_http 与 ros_http_bridge 必须使用同一个值。
+请保留数据库和待上传图片。上传成功并保存 done 状态后自动删除上传缓存副本；成功记录保留用于去重，巡检原图不动。
+
+如果 blocked 文件恢复后需要重新尝试：
+  curl -s -X POST http://127.0.0.1:8080/uploads/retry -H 'Content-Type: application/json' -d '{"run_id":"需要重试的run_id"}'
+
+五、问题记录
+记录：发生时刻、任务号/run_id、项点号、实际听到的内容、/uploads/status 输出、相应节点日志。
+重点区分：系统网络连接、上报服务成功、图片持久入队、图片上传成功、任务图片入队结束。
+原有急停、传感器、定位、电量和巡检播报仍保留，可继续使用原来的隔离试听和急停专项测试。
+
+
+六、补充：上传成功后自动清理缓存副本（2026-11-24）
+
+本次更新规则：
+  - 服务器 HTTP 成功、JSON code=0，并且本机数据库提交 done 后，立即尝试删除这项上传缓存副本。
+  - 只删除 /home/shansu/moma_github_ws/var/report_uploads/images/ 下由队列生成的副本。
+  - patrol 原图、SQLite 成功记录、检测结果、任务号/项点号及 job_key 均保留。
+  - pending、uploading、失败待重试及 blocked 项的缓存保留。
+  - 删除失败不改变上传成功状态，也不重新上传；保存 cleanup_error，后台每 30 秒重试清理。
+  - 上传器启动后的首次轮询会补清理原有 done 缓存；每轮最多 100 项，后续继续清理。
+  - 已经没有缓存文件的 done 项也会标记为已清理。
+  - 旧数据库自动添加 cache_deleted、cleanup_error 字段，无需删除数据库或重新建库。
+
+自动化测试：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/ros_http_bridge/test/test_upload_queue.py
+预期：28 项 OK。新增覆盖成功删除、原图保留、成功记录去重、未完成项保留、删除失败后补清理、重启后清理、文件已不存在、异常路径及符号链接保护、旧数据库迁移。
+
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/voice_integration_check.py
+预期：九行 PASS，其中新增一行：
+  PASS: successful private caches deleted; original image and 2 done records retained
+测试仍使用独立 ROS Master、假播放器和本地回执服务器，不访问真实管控中心。
+
+实机验收（先重启 ros_http_bridge 主进程及子进程；重启 detect_http 后可查看新增状态字段）：
+1. 在网络正常时运行一个小任务，观察待上传图片先出现在 var/report_uploads/images/。
+2. 收到成功回执后，对应副本应消失，/uploads/status 的 done 数量增加。
+3. 巡检原图应仍存在且内容不变。
+4. 查看 /uploads/status：正常清理后 cleanup_pending=0，cleanup_errors=[]。
+5. 网络失败时，pending 数量不为零，对应缓存应保留；网络恢复成功后才删除。
+6. 重新发送同一 run_id、point_id 的检测请求，应命中已有 done 记录；不会重新生成缓存副本或再次上传。
+7. 重启上传器后仍保留 done 记录；原来已经成功但尚未清理的副本会自动补清理。
+
+状态查看：
+  curl -s http://127.0.0.1:8080/uploads/status | python3 -m json.tool
+  find /home/shansu/moma_github_ws/var/report_uploads/images -maxdepth 1 -type f
+
+直接查看每项的上传与清理状态（只读，不删除任何文件）：
+  python3 - <<'PY'
+import sqlite3
+db = sqlite3.connect('file:/home/shansu/moma_github_ws/var/report_uploads/queue.sqlite3?mode=ro', uri=True)
+for row in db.execute('SELECT id,run_id,state,cache_deleted,cleanup_error,image_path FROM jobs ORDER BY id DESC LIMIT 20'):
+    print(row)
+db.close()
+PY
+
+字段说明：
+  cache_deleted=1：该 done 项的缓存副本已经清理，成功记录仍保留。
+  cleanup_pending：已上传成功、尚待清理的副本数量，不属于上传失败数量。
+  cleanup_errors：最近的缓存删除错误；权限等问题解除后等待下一轮自动清理。
+
+权限删除失败、异常路径和符号链接场景优先使用自动化测试验证，不需要改动正式缓存权限或数据库。
+本次代码修改未自动清理正在运行服务的数据，也未自动重启正式服务；重启加载新版本后启用上述清理策略。
+
+
+七、补充：网络只允许实际 SSID 为 JXXT（2026-11-24）
+
+允许条件：
+  - 监测网卡 wlp3s0 正在关联的实际 Wi-Fi SSID 必须严格等于 JXXT。
+  - SSID 区分大小写：jxxt、JXXT-guest、my-JXXT、其他热点均不通过。
+  - 连接配置的显示名称叫 JXXT 不算，必须是实际 Wi-Fi SSID。
+  - 同时需要 NetworkManager 状态 connected 和有效 IPv4 地址。
+
+配置：
+  /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/config/runtime_audio.yaml
+  network_interface: wlp3s0
+  required_ssid: JXXT
+
+上传门控：
+  - 启动时、未收到网络确认、确认过期（超过 6 秒）或读取网络失败时，暂停上传。
+  - 连续两次检查通过后才开放上传；离开目标网络或检查失败时立即关闭就绪标志。
+  - 上传器在每次领取任务前、实际发送 HTTP 请求前都会复核实际 SSID。
+  - 若领取后发现已切网，将该项放回待上传，不计一次失败请求，保留缓存副本。
+  - 网络监控失联时，即使最后收到的是 true，也会因确认过期停止新的上传。
+  - 只有服务器成功回执才计入 done；其他网络下保留图片，已有 done 副本清理照常执行。
+
+只读查看实际 SSID（不主动扫描、不切换网络）：
+  nmcli -t -f IN-USE,SSID device wifi list ifname wlp3s0 --rescan no
+预期允许的当前网络行：
+  *:JXXT
+
+自动化检查：
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/test_runtime_audio.py
+预期 25 项 OK，包含 SSID 精确匹配、可见但未连接、大小写/前后缀不匹配、无 IP、网络确认过期和发送前复核。
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/ros_http_bridge/test/test_upload_queue.py
+预期 28 项 OK，新增未知网络不上传、领取后切网退回待传、恢复目标网络后继续上传及成功缓存清理。
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/voice_integration_check.py
+预期九行 PASS，新增：
+  PASS: wrong SSID blocks uploads even with a true cached network flag
+该集成测试在独立进程中用临时标记模拟“已经验证 JXXT”，正式代码没有绕过 SSID 校验的配置开关。
+
+实机验收：
+1. 按第三节在空闲时加载新版服务；本次没有自动切换机器人网络，也没有自动重启正式服务。
+2. 连接其他热点（即使可以联网、有 IP），network_state 应为 false；不得播目标网络连接成功，pending 图片保留。
+3. 连接实际大写 JXXT，取得有效 IPv4 并稳定确认后，network_state 才能变为 true，开始后台上传。
+4. 有积压时，从 JXXT 切到其他热点，应暂停新请求；重新回到 JXXT 后继续补传。
+5. 测试时将热点改成 jxxt 或 JXXT-guest，应仍然保持 false。按用户本次指定的大小写配置，只有 JXXT 通过。
+6. 在本机终端或有线控制连接上完成切网测试，避免丢失当前 Wi-Fi SSH 会话。
+
+四段网络语音已明确指向 JXXT；语音字母的写法不改变严格匹配大写 JXXT 的配置。
+
+
+八、补充：图片全部成功后上报管控中心完成，失败持久重试（2026-11-24，06机器人）
+
+1. 当前流程
+  patrol 每轮使用唯一 run_id，开始时冻结本轮正式项点图片数 expected（TEMP 不计）。
+  /detect 完成推理后持久保存上传副本/VO，立即返回检测与入队结果，不等待管控中心。
+  图片生产结束关闭本轮；主流程收尾结束时再持久保存完成统计和结束时间，然后进行下使能。
+  /uploads/close 可带 completion 统计，使用 run_id 关联；HTTP 不可用时 patrol 直接写同机共享队列。
+  bridge 等待该轮 closed=1 且 done=total=expected>0 后，才发送：
+    POST http://10.161.202.151:81/api/third/robot/completed
+  注意 /robot/complete 是内部 ROS 服务，已改为持久登记兼容入口，不表示 HTTP 已成功。
+  兼容服务只允许 task_id 唯一对应一轮；任务号多轮重复时需用 /uploads/close 明确 run_id。
+
+2. 通过标准
+  完成接口 HTTP 200 且 JSON code 为 0 或 "0"，记录才变 done。
+  失败/超时/非零业务码保存 last_error、attempts、next_try，2/4/8/...最大60秒持续重试。
+  网络必须通过实际大写 JXXT 校验，完成上报与图片采用同样门控。
+  新完成记录状态：waiting_images 等图片；pending 等待发送/重试；reporting 请求中；done 成功。
+  统计和 timestamp 首次登记冻结，重试不重新生成；图片与完成上报使用独立线程。
+  图片队列为0不一定完成：仍需检查本轮是否关闭、有无缺图/blocked，是否图片全部 done。
+  图片已成功而 completed 失败时，不重新上传图片、不恢复已删除的成功缓存。
+  upload_completed 音频只表示图片上传完成，完成通知成功应看 completion_reports 的 done。
+
+3. 无硬件自动化验证
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/ros_http_bridge/test/test_completion_reports.py
+  预期14项 OK：最后图片回执前不能报完成、缺图/blocked/空任务拦截、失败持久重试、重启恢复、租约过期、过期工作者回执保护、重复任务隔离、兼容服务关联、冻结统计、清理失败不阻塞完成通知。
+  python3 -B /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/voice_integration_check.py
+  预期九行 PASS，关键顺序：A失败 -> B成功 -> A成功 -> completed失败 -> 重启测试worker -> completed成功。
+  测试使用独立Master11313、临时数据库、假播放器、本地HTTP，不连接真实管控中心。
+  当前五组单元测试共83项通过，隔离ROS集成九项通过；未替代实机/真实管控中心验收。
+
+4. 实机验收
+  空闲时按第三节重启 patrol、detect_http、bridge主/子进程、monitor runtime及播报器加载版本。
+  运行含2～3个正式项点的小任务，记录 run_id。
+  curl -s 'http://127.0.0.1:8080/uploads/status?run_id=实际run_id' | python3 -m json.tool
+  有待上传图片：completion_reports state 应为 waiting_images；不能已有成功完成回执。
+  所有图片上传成功：tasks[].complete=true，done=expected=enqueued，完成通知才能进入 pending/reporting/done。
+  管控中心完成接口不可达但图片已成功：state=pending，last_error有原因，attempts继续增加，图片done保持不变。
+  恢复后 state=done，reported_at非空；再重启bridge应保持done，不主动再次发送。
+  请求中进程异常退出：完成租约通常30秒到期后恢复；图片租约通常120秒。
+  故障注入优先用隔离测试，不改正式URL/数据库制造失败，也不将测试数据发到真实管控中心。
+
+5. 数据与限制
+  原 queue.sqlite3 自动新增 completion_reports 表；旧图片与成功记录保留，不需要删库。
+  完成通知成功记录也保留，重复登记同轮不会覆盖统计或再次发送。
+  未完成主流程、缺失的图片未入队、旧版本没有登记过的完成统计，无法仅靠重启自动补造，需排查原任务。
+  服务器已处理但回执丢失时可能重发相同通知，管控中心需对同一业务任务幂等处理。
+  本次没有自动重启正式服务、没有访问真实管控中心，也没有git提交。
+
+
+九、补充：monitor 导航状态4按目标去重
+
+来源：/move_base/goal（move_base_msgs/MoveBaseActionGoal）及 /move_base/status（actionlib_msgs/GoalStatusArray）。
+文案：机器人规划失败，请联系相关技术人员处理。
+状态4是导航action的ABORTED，并不单独证明只发生了全局规划失败。
+同目标goal_id连续状态4只播一次，新目标再失败再播一次；patrol本身不重复发布navigation_aborted。
+monitor启动时只有历史终态的条目不播；启动后收到真实goal或观察到PENDING/ACTIVE才跟踪。
+监控重启后不回放历史4，去重状态保存在本进程内。导航健康诊断原有状态4/5/9规则保留。
+
+自动测试：第一节25项runtime测试含7项导航场景；11313集成测试验证真实话题回调和播报器ACK。
+只试听文案：
+  python3 /home/shansu/moma_github_ws/src/moma-patrol-system/moma_system_monitor/test/listen_voice.py --event navigation_aborted
+该试听直接注入事件；状态4监听和去重应运行隔离集成测试验证。
+实机测试在空闲受控场地用正常导航目标自然触发失败：同一目标重复status4只听一次；新目标失败再听一次。
+不要向真实 /move_base/goal 伪造测试目标，也不要在运行巡检时覆盖真实导航状态。
+
+本次同步更新：父仓库、patrol、detect_http、ros_http_bridge、moma_system_monitor、robot_audio_player 的 README。
+
+
+十、补充：检测服务异常恢复播报及整体初始化门控（2026-11-25，06机器人）
+
+功能：
+  - 初始化阶段的HTTP探测和启动门禁仍保留，不延后服务启动、不改/detect算法。
+  - 检测服务运行期异常/恢复播报在收到complete阶段READY/HEALTHY后启用。
+  - 初始化期间的失败不积累恢复状态；就绪后首次正常不播“恢复”。
+  - 就绪后第一次异常播现有失败提示，持续异常不重复。
+  - 异常后连续两次HTTP健康结果通过，播一次“检测服务恢复正常。”。
+  - 单次成功后又失败，连续恢复次数清零；持续正常不重复播。
+  - 再次异常/恢复可以再次各播一次。
+  - 系统已就绪后即使状态变为DEGRADED也继续监控；新environment初始化会重置。
+
+配置：
+  moma_system_monitor/config/audio_announce.yaml
+  detect_recovery_samples: 2
+  detect_service_recovered: detect_service_recovered.mp3
+
+判据：
+  仍检查GET http://127.0.0.1:8080/health，要求HTTP200、code="0"。
+  “恢复正常”只代表此HTTP检查恢复，不证明所有模型可推理或相机也恢复。
+  音频进入既有队列，实际发声可能晚于判定时间。
+
+手工验收：
+1. 在机器人空闲时，按第三节正常重启加载修改；本次没有自动重启正式服务。
+   推荐使用原start_all.sh完整重新初始化。局部重启时应保留system_monitor及其锁存启动状态，
+   仅重启moma_runtime_audio和audio_announce；如果system_monitor也重启，必须重新执行分阶段初始化，
+   不能只重启监控后等待旧初始化状态自动出现。
+2. 观察 /moma_system/startup_state：complete就绪之前，不应播检测服务运行期异常或恢复。
+   通用启动失败/启动就绪提示仍可正常出现。
+3. 正常启动并保持健康，不应凭第一次正常播“恢复正常”。
+4. 系统已就绪且机器人空闲时，按现有运维方式暂停detect_http进程，观察健康状态出现HTTP失败，异常播一次。
+5. 保持暂停，不能持续重复播；按原启动方式恢复detect_http。
+6. 连续两次健康检查通过后，应只听到一次“检测服务恢复正常。”，持续正常不再播。
+7. 再做一次暂停/恢复，应再次各播一次；此步骤仅在无巡检任务时进行。
+
+只读观察：
+  rostopic echo /moma_system/startup_state
+  rostopic echo /moma_system/component_health
+  curl -s http://127.0.0.1:8080/health
+
+只试听新音频（不证明信号链正确，机器人空闲时执行）：
+  rosservice call /audio/play_once "{file_path: 'detect_service_recovered.mp3'}"
+
+
+十一、补充：遥控检测延后到底盘初始化完成（2026-11-25）
+
+功能：
+  - 持续接收Joy心跳，但底盘base_driver阶段READY/HEALTHY之前不判连接或未连接、不播相关语音。
+  - 底盘就绪时，若已有2秒内的新鲜有效Joy，播一次连接成功。
+  - 没有有效消息或只有过旧缓存，从底盘就绪时刻重新完整计时5秒后才播未连接。
+  - 就绪后收到有效消息可立即连接；连接后中断超过2秒播未连接，恢复再播连接成功。
+  - 重复的就绪状态不重置5秒计时，后续系统异常也不关闭已开启的Joy监控。
+  - runtime节点中途重启时，导航/应用/巡检/complete等较后阶段可证明底盘已初始化，重新开启监控。
+  - 新environment初始化重置本轮计时和旧心跳；未收到启动状态时保持静默。
+  - 不改变teleop_joy_ctrl控制链路及其原有0.5秒控制超时。
+
+配置仍为：
+  moma_system_monitor/config/runtime_audio.yaml
+  joy_topic: /joy_teleop/joy
+  joy_startup_seconds: 5.0
+  joy_timeout_seconds: 2.0
+
+手工验收：
+1. 启动前不接遥控接收器。底盘初始化期间，即使超过5秒也不能播遥控未连接。
+2. 底盘base_driver就绪后，等待5秒才判未连接，持续无消息只播一次。
+3. 在底盘就绪前让Joy持续发布，应在底盘就绪后只播一次连接成功。
+4. 底盘就绪前出现过Joy，随后停止超过2秒：就绪时不能误报连接，仍需完整等待5秒。
+5. 已连接后，在机器人空闲时移除接收器，使Joy真正停止，超过2秒播未连接；恢复后只播一次连接成功。
+6. 重启runtime监控节点时，当前系统已到后续阶段，应能从锁存启动状态重新启用检测。
+7. 若接收器仍持续重复旧Joy消息，仍只能证明消息链路在线，不能据此证明无线手柄本体在线。
+
+只读观察：
+  rostopic echo /moma_system/startup_state
+  rostopic hz /joy_teleop/joy
+
+
+十二、本次验证与测试代码清理记录
+
+已在06独立临时目录验证通过：
+  - runtime逻辑34项（含9项新增启动门控用例）。
+  - 检测恢复逻辑/实际回调16项。
+  - 原急停回归18项。
+  - 音频配置3项、启动音频选择2项。
+  合计73项单元/配置检查。
+  独立ROS Master11313集成12项PASS，含真实测试runtime重启、旧Joy排除、异常恢复去重，
+  并回归作业、导航、JXXT门控、A失败回队尾、完成通知失败及上传worker重启恢复。
+  新音频已通过FFmpeg完整解码检查，没有自动实际播放扬声器。
+  集成使用假播放器、临时数据库和本地HTTP假中心，没有控制实际运动或访问真实管控中心。
+
+验证完成后按用户要求清理：
+  moma_system_monitor/test（含试听和集成脚本、相关测试配置）。
+  ros_http_bridge/test。
+  robot_audio_player/tests。
+  patrol/tests。
+  detect_http/tests/test_upload_queue_api.py。
+  本次新增检测恢复测试、临时隔离测试副本及对应构建引用。
+  不涉及本会话功能的detect算法测试及第三方测试保持现有内容。
+
+旧章节中的脚本命令为历史记录，后续以手工验收为准；测试源码清理不影响运行节点。
+本次没有git add/commit/push，没有自动重启正式服务。
+
+
+十三、补充：机械臂按任务使能、结束后保持下使能（2026-11-25，06机器人）
+
+行为：
+  - 06使用mode: online。仅启动程序、系统初始化、待机不会主动EnableRobot。
+  - monitor已移除自动使能入口，auto_enable=false；待机模式4允许完成初始化，但仍校验连接、状态和报警。
+  - 有效任务到达且CSV/必要服务准备完成后，patrol才请求使能并检查res及实际反馈。
+  - 当前驱动的RobotMode真实模式在res字段；模式5加新鲜连接/使能状态、无报警才允许开始动作。
+  - 执行时允许驱动运动模式7/8（is_enable可能为false），模式4或其他连接/报警异常会退出任务。
+  - 正常结束、准备/执行异常和正常ROS退出均进入统一收尾；先取消尚存导航，再下使能并确认模式4。
+  - 下使能默认3次尝试，仍失败则保持disable_failed、阻止新任务，在待机循环每2秒继续重试。
+  - 未确认成功不能打印“已下使能”或播放巡检完成；确认后才清理本次使能责任。
+  - 完成统计保持先持久登记；图片补传、完成HTTP重试不重新使能，也不要求机械臂等待上传。
+
+参数：
+  patrol/config/patrol.yaml
+  arm_state_timeout: 5.0
+  arm_disable_attempts: 3
+  arm_disable_retry_seconds: 2.0
+
+监控任务状态：
+  /moma_system/arm_task_state 为String JSON，含phase、task_id、run_id、error；锁存且每秒刷新。
+  phase: idle/preparing/executing/disabling/disable_failed。
+  非idle状态超过3秒未刷新会报告robot_task:stale；下使能未确认报告robot_task:disable_failed。
+  待机模式4健康不代表使能；执行阶段模式4必须被诊断为未使能异常。
+
+加载版本：
+1. 本次没有自动重启正式服务或操作真实机械臂。
+2. 请在机器人空闲、无任务时，同时加载新的patrol、system_monitor和audio_announce。
+3. 推荐按原start_all.sh完整重新初始化，不能只重启播报器或patrol而保留旧monitor自动使能进程。
+4. 不清报警、不绕急停。手动从其他客户端控制仍属于独立操作。
+
+手工验收（现场具备正常操作条件后进行）：
+1. 上电并正常启动整套系统，不下发任务。
+   预期：未主动使能；若控制器处于模式4，系统仍能完成初始化。
+2. 观察待机一段时间，模式4应保持，不应周期性被monitor拉到模式5。
+3. 下发一个正常的小巡检任务。任务准备结束后才使能，确认模式5后才有巡检动作。
+4. 任务结束，观察下使能确认模式4，再继续等待至少10秒；不能自动重新使能。
+5. 即使还有图片/完成通知在后台重试，机械臂仍保持下使能。
+6. 下次正常任务可再次使能，结束再下使能。
+7. 存在报警、状态不新鲜或使能失败时，不应继续动作；按正常运维排查，不能清掉报警来掩盖问题。
+8. 下使能失败、回执丢失、中途异常及掉使能已在假服务隔离环境验证；现场不要故意切断控制器通信制造危险。
+
+只读查看：
+  rosservice call /dobot_v4_bringup/srv/RobotMode "{}"
+  rosservice call /dobot_v4_bringup/srv/GetErrorID "{}"
+  rostopic echo /dobot_v4_bringup/msg/RobotStatus
+  rostopic echo /moma_system/arm_task_state
+  rostopic echo /moma_system/component_health
+
+边界：
+  正常ROS退出会尽力下使能；kill -9、断电或硬件不可达时，不能依靠finally保证物理状态。
+  未确认下使能会明确保留故障，不会把失败伪记成功。服务返回成功也必须有实际模式反馈确认。
+  离线模式启动视为显式执行配置的本地任务，使用同一收尾规则；06保持online配置。
+
+
+十四、补充：Livox雷达异常恢复后播一次（2026-11-25）
+
+文案：雷达恢复正常。
+音频：robot_audio_player/audio/livox_recovered.mp3
+配置：moma_system_monitor/config/audio_announce.yaml，livox_recovery_samples: 2。
+
+规则：
+  - 沿用传感器阶段和启动宽限期，首次启动即正常不播恢复。
+  - 本轮先触发过livox_failed，之后连续两次完整健康才触发一次livox_recovered。
+  - 节点存在、/livox/lidar数据新鲜且频率满足要求、健康状态READY/HEALTHY才算成功样本。
+  - 节点丢失、无数据、超时、频率不足均不能算恢复；未知状态也会打断连续计数。
+  - 持续正常不重复，持续异常不重复；再次异常/恢复可以再次各播一次。
+  - 新environment初始化重置旧故障。恢复提示入队后发声可能因其他音频排队而延后。
+
+手工验收：
+1. 正常启动，雷达一直正常，不应播恢复。
+2. 机器人空闲并且不依赖雷达执行导航时，按原运维方式暂停雷达发布节点。
+3. /livox/lidar超过配置最大年龄后，异常只播一次，持续中断不重复。
+4. 按原方式恢复雷达节点，连续两次完整健康后，只播一次“雷达恢复正常”。
+5. 持续观察保持正常，不再重复；再完成一轮异常/恢复，应再次各播一次。
+6. 不要在正常巡检或导航过程中停雷达进行故障注入。
+
+只读观察：
+  rostopic hz /livox/lidar
+  rostopic echo /moma_system/component_health
+
+只试听文案（不证明健康信号链，空闲时操作）：
+  rosservice call /audio/play_once "{file_path: 'livox_recovered.mp3'}"
+
+
+十五、本批验证与清理记录
+
+在06独立临时目录完成48项逻辑/适配检查，通过：
+  任务使能、反馈超时、返回失败、回执丢失、运行掉使能/报警、下使能失败与重试、正常退出，
+  待机/执行健康区分、任务心跳过期、雷达恢复去重/抖动/未知状态、原检测恢复回归等。
+在独立ROS Master11315完成8项集成PASS，通过：
+  模式4可以完成初始化且monitor不使能；正常任务使能/结束下使能并保持；任务异常收尾；
+  使能拒绝不执行；下使能失败阻止任务且重试确认；执行掉使能诊断；雷达两轮真实话题超时/恢复去重；整体隔离。
+  使用假机械臂ROS服务、假反馈/雷达话题和假播放器，没有控制真实硬件或访问管控中心。
+新音频通过FFmpeg完整解码，没有自动实际播放扬声器。
+测试通过后删除本批临时测试代码及隔离目录，不将测试脚本加回仓库。
+原有未提交改动和测试代码清理保留；没有git add/commit/push。
+
+
+======================================================================
+2026-11-26 机械臂简化、停止detect健康监测与全语音恢复验收
+======================================================================
+
+一、范围与加载
+仅在06 SSH修改，不提交Git，不自动重启正式服务。正式06保持mode: online；离线演示启动代表执行本地任务，不用于无人下发时的在线待命验收。
+先在机器人空闲时通过原start_all.sh完整重新初始化，加载新的patrol、monitor、runtime_audio和audio_announce。仅重新加载MP3不能替换旧进程逻辑。
+现场故障注入须在机器人空闲且不依赖被中断的组件运动时执行；下列自动验证只使用独立Master11316及假服务，不能将临时注入脚本连到真实Master。
+
+二、机械臂使能/下使能
+1. 启动系统并等待初始化、空闲；EnableRobot调用次数应为0，不查询RobotMode，不发布arm_task_state，无后台重试下使能。
+2. 接受有效任务并完成CSV/必要服务准备后调用一次EnableRobot。res=0才进入动作；准备失败且尚未发送使能则不发下使能。
+3. 正常结束、取消、运行异常均finally取消尚存导航，再直接调用一次DisableRobot。使能返回非零或回执丢失也尝试下使能。
+4. 下使能非零/异常只记错误，不伪造成功、不轮询模式、不在空闲时重试、不据此永久拒绝下一任务；普通任务忙碌互斥保留。
+5. patrol_completed仅在主流程完成且下使能回执成功时出现；后台图片及completed队列继续处理，不持有使能。
+6. 使用服务回执判断调用结果，不承诺硬件模式最终确认；强杀/断电/控制器不可达不属于finally可保证范围。
+
+三、机械臂报警与急停保留
+1. monitor只读GetErrorID，res=0、查询新鲜才有效，过滤0码。
+2. [1537]连续发布：仅一次机械臂急停；其他非零码连续发布：仅一次通用报警；同时出现时两类分别处理。
+3. res非0、异常或超过3秒未更新不能清除已触发状态，且打断恢复连续计数。
+4. 连续两次有效结果不含1537才播机械臂急停已解除；通用报警恢复须连续两次完全无报警，仍有1537不能播通用报警已解除。
+5. 解除后再次出现故障可再次各播一次；monitor不因此发使能、清错或其他控制命令。
+
+四、停止detect健康监测
+1. monitor配置无detector组件和HTTP /health轮询，应用阶段不再等待该健康接口。
+2. patrol准备任务不再GET /health或循环等待健康；实际/detect返回失败仍按业务报错。
+3. 原detect_service_failed/recovered事件、DetectorAudio和配置入口停用；相机自身的故障/恢复继续有效。
+4. /health端点可手动查询，保留接口不代表后台仍监测。图片入队、重试、缺图不完成和completed持久重试沿用。
+
+五、持续故障通用检查
+每个对象均检查：首次正常不播恢复；故障只播一次；持续故障不重复；一次正常不足以恢复；正常中夹未知/错误重新计数；连续两次有效正常播一次恢复；持续正常不重复；再次异常可再次失败/恢复。
+- RealSense：节点、彩色话题无数据/过期/低频及图像有效性，完整组件正常才恢复。
+- 工业相机：节点、图像无数据/过期/低频/有效性；本批补齐低频故障播报。
+- Livox：节点、点云数据及频率，不能仅看到消息就认为完整健康。
+- map到body TF：missing/no_data/stale，定位就绪后监测。
+- /odom：no_data/stale/rate，底盘就绪后监测。
+- 传感器启动宽限仍5秒；机械臂报警/急停与底盘急停不等阶段就绪。
+
+六、底盘急停与电量
+两路合法Error_code中任一个0x5442触发；两条连续合法且两路均非0x5442才播底盘急停已解除。缺字段、重复字段和格式错误不能解除，也会打断恢复计数。
+/battery仍为Int32，0..100有效；<5持续10秒且间隔<=2秒才低电量播报。已有低电量告警后，连续两条>=5才播“低电量告警已解除”；无效值/断流打断计数。此文案仅表示退出既定低电阈值，不代表充满。
+
+七、遥控与导航
+底盘就绪前Joy不播连接/断开；就绪时新鲜Joy可立即连接，无Joy则从底盘就绪开始等5秒；连接后2秒无有效消息播一次断开，有效消息恢复播一次连接。
+导航历史状态4不误播；本轮目标状态4仅一次，同目标重复4不重复；不能把同一已ABORTED目标回跳3当恢复，后续新目标SUCCEEDED才播一次“导航恢复正常”。新目标再次ABORTED可再次失败。
+初始定位失败/底盘初始化失败通过实际重新初始化的定位就绪/底盘就绪闭环；通用启动失败通过系统实际就绪闭环。不能单凭话题恢复强行跳过FAILED启动状态。
+
+八、生产网文案与门控
+SSID实际仍严格JXXT，jxxt、JXXT-guest、其他热点和仅配置名称叫JXXT均不能上传。wlp3s0需连接并有有效IPv4，连续两次确认才恢复门控，未知状态立即使上传许可false。
+四段语音均称生产网。离线无积压播未连接；离线有积压播本地缓存，每离线周期一次；网络恢复无待传播连接，有待传由上传器实际取出任务后播恢复上传。网络恢复不等于图片或completed成功。
+
+九、队列与业务事件
+同event_id重复投递只入队一次，但均可收到ACK；ACK是接收确认，不是播放成功。FINISHED才完成；FAILED/STOPPED/任务不存在重播一次，单条默认120秒等待期限，之后记错并继续队列，避免永久阻塞。服务调用本身无硬超时保证。
+故障/恢复按FIFO先后入队；不插播、无持久化语音队列，积压时声音可能滞后。巡检接收/到点/完成、upload_completed按业务任务去重，upload_completed仍不等于HTTP /completed成功。
+
+十、上传回归
+保持原持久队列流程：失败图片回队尾，进程重启恢复待传；成功只删私有缓存副本，保留巡检原图及成功去重记录；本轮closed且enqueued=uploaded=expected>0才上报completed，失败持久重试。此次未改detect_http或ros_http_bridge生产代码，未接真实管控中心回归。
+
+十一、本批验证与清理记录
+152项逻辑/配置检查通过；23项ROS集成检查通过，独立Master11316、假GetErrorID/使能/模式服务、假播放器及合成话题。监控未调用使能/模式服务，检测事件停用；验证各恢复、导航去重、遥控延后、上传事件ACK/去重，以及播放失败重试后队列可继续。新13段音频完整解码通过。
+未驱动真实机械臂、未控制底盘、未访问真实管控中心、未自动播放机器人扬声器。实机任务和新音频听感仍由现场验收。测试后删除临时脚本、假服务进程、独立Master与临时目录；仓库不新增测试代码，Git HEAD和暂存区不变。
+
+十二、新增/替换音频文案
+realsense_recovered.mp3：彩色相机恢复正常。
+mvs_recovered.mp3：工业相机恢复正常。
+localization_tf_recovered.mp3：定位坐标变换恢复正常。
+base_driver_recovered.mp3：底盘里程计数据恢复正常。
+robot_alarm_recovered.mp3：机械臂报警已解除。
+arm_emergency_stop_released.mp3：机械臂急停已解除。
+base_emergency_stop_released.mp3：底盘急停已解除。
+battery_recovered.mp3：低电量告警已解除。
+navigation_recovered.mp3：导航恢复正常。
+network_connected.mp3：已连接生产网。
+network_disconnected.mp3：生产网未连接。
+network_cached.mp3：生产网未连接，图像数据已在本地缓存。
+network_upload_resumed.mp3：已重新连接生产网，缓存数据恢复上传。
+
+
+======================================================================
+2026-11-26 增补：深度相机名称、定位初始化结果与图片采集时间验收
+======================================================================
+
+一、加载与边界
+本批在06 SSH修改，保留前批未提交改动，不提交Git、不自动重启正式服务。机器人空闲时完整重新初始化加载新patrol、monitor、audio_announce及音频。机械臂仍按任务使能/直接下使能，急停和错误码监测保留；detect健康轮询仍停用，生产网SSID严格JXXT。
+
+二、深度相机名称
+RealSense故障音频realsense_failed.mp3应说“深度相机异常，请检查。”，恢复realsense_recovered.mp3应说“深度相机恢复正常。”。彩色或深度话题异常都属于同一个深度相机事件；完整健康连续两次才恢复一次。工业相机名称不变。话题中的color/depth只是数据类型，不是对外设备称呼。
+
+三、定位初始化
+1. 新一轮启动定位阶段前发布的/initialpose或/map_to_odom，不得让本轮初始化就绪；本轮开始前header的延迟消息也无效。
+2. 无初始位姿：localization阶段WAITING，一次“等待初始位姿”提示；等待原因包含initial_pose:topic:/initialpose:no_data。
+3. 发布本轮有效/initialpose，header.stamp为当前ROS时间，frame_id=map，有限坐标和合法四元数。即使map→body TF持续存在且为单位变换，也应继续WAITING，不播成功。
+4. 此时新增一次“已收到初始位姿，等待地图匹配成功，请稍候。”；等待原因包含localization_result:topic:/map_to_odom:no_data。提示表示在等成功信号，不等于算法保证已经处理了该位姿；若定位节点漏收输入/首次点云未到，可能需重新给初始位姿。
+5. 旧header、0时间戳、错误frame、NaN/Inf位置或非法四元数的成功消息均不能解除等待。有效header必须不早于本轮开始、不旧于5秒、不超前ROS当前0.5秒，frame=map或/map。
+6. 只有收到本轮有效/map_to_odom成功结果，并且原节点、FAST-LIO数据、TF及初始位姿检查全部通过，才READY/HEALTHY并播定位成功一次。后续成功消息不重复。
+7. 未成功达到60秒monitor阶段超时，播定位初始化失败一次并保持FAILED。迟到/map_to_odom不能自动跳过失败。原启动脚本外层等待120秒不改变monitor的60秒判定。
+8. 失败后按原完整启动流程重启monitor并重新初始化，成功后再播定位成功。此处没有新增强制跳过或自动重试定位算法。
+9. 成功结果只做本轮初始化一次性锁存；不因/map_to_odom低频或后续未发就增加运行时超时告警。初始化后仍监测map→body TF异常/恢复。
+
+四、图片采集时间与新鲜度
+1. 同一任务在不同秒采集两张图，reportData.vo.timestamp应分别等于各自彩色原图有效header.stamp转本机日期时间，格式YYYY-MM-DD HH:MM:SS；不再都等于任务下发时间。
+2. 图像与header在同一锁下选取，不得出现A图配B图时间。接收和有效header年龄默认均<=detect_image_max_age=3秒。
+3. 缓存旧图且不再发新图：等待新帧，detect_image_timeout超时后该项失败，不把旧图时间改成当前时间上传。
+4. 刚收到的帧若header为0/负数/NaN/Inf、超前0.5秒以上，或ROS时钟与系统时间相差5秒以上，则以保存时本机时间回退并写告警。有效但过期header绝不回退。
+5. 原图旁<项点>_capture.json记录timestamp、timestamp_source（image_header_stamp或saved_at_fallback）、capture_unix完整秒小数、header_stamp、fallback_reason、接收年龄、task_timestamp、话题和独立depth元数据。无效时可据来源区分真采集与回退，不伪称精确采集时间。
+6. THICKNESS彩色和深度都要新鲜；其他检测不等待深度，只另存新鲜深度。没有新增硬同步机制，主timestamp代表彩色原图。
+7. 同一秒采集的图仍可能显示相同秒级时间；JSON中的capture_unix保留更细精度。原任务目录名称仍使用任务下发时间；completed仍是首次任务结束时间，与图片采集和实际上传时间不同。
+
+五、断网/重试/重启与历史记录
+图片时间在入队时冻结。离线后接生产网，先失败回队尾再重传，或重启worker重新打开数据库，vo.timestamp必须保持原采集时间，不能变成重试当前时间。
+相同run_id/pointId重复入队保留第一份payload；已有历史队列记录不自动改写、不能据缺失原始header补造采集时间。新语义只作用于本批新采集并新入队的图片。
+上传成功仍只删私有缓存副本；巡检原图和_capture.json保留；成功数据库记录继续去重。completed持久重试和图片齐全门控未改。
+
+六、本批验证与清理
+127项逻辑/配置检查通过，27项独立Master11317+本地假HTTP集成检查通过：验证默认TF不能绕过匹配、前轮/无效位姿过滤、等待/成功/超时语音及失败锁存；真实ROS图像回调与保存、真实patrol multipart、实际detect处理函数（假推理）、真实SQLite队列/worker发送到本地假管控端。
+两张图片得到不同采集时间，第一张失败回队尾，队列重新打开后该图重传时间与第一次完全相同。3段MP3完整解码通过。
+未调用真实机械臂/底盘、未访问真实管控中心、未自动播放扬声器。验证后删除临时测试脚本、模拟服务、独立Master及/tmp目录，仓库不新增测试代码，Git HEAD与暂存区保持不变。
+
+================================================================
+2026-11-26 07机器人ServoJ与机械臂语音验收
+================================================================
+一、修改边界与加载
+07运行目录：/home/shansu/moma_test_http_ws/src/moma-patrol-system。
+仅修改patrol的ServoJ数值判定和audio_announce的通用机械臂报警语音；dobot_v4_bringup包不改，不提交Git。
+机器人空闲且无待执行任务时，重启patrol和audio_announce使源码与配置生效；本次不自动重启生产节点。
+monitor的GetErrorID诊断与初始化判定保留，语音只识别1537急停及解除。底盘急停、电量、相机、雷达、导航、定位和上传语音不变。
+
+二、隔离验收（不得向真实硬件注入模拟控制服务）
+1. 假ServoJ分别返回res=0、2、其他正数和负数：均记录响应并调用一次5.5秒等待，不因res数值抛错。
+2. 假ServoJ抛ServiceException：仍抛出，任务finally调用一次DisableRobot；不要把异常当正常回执。
+3. 在线启动并等待任务不调用使能；受理任务后顺序为EnableRobot、巡检、DisableRobot；正常完成和执行异常均下使能，未尝试使能的准备失败不下使能。
+4. EnableRobot/DisableRobot的res非零仍沿用原失败处理；笛卡尔模式success=false仍报错。
+5. 机械臂健康消息包含普通非零报警：不播robot_alarm；随后连续正常也不播robot_alarm_recovered。
+6. 有效1537连续出现只播一次arm_emergency_stop；未知/错误/过期样本不解除，并打断正常计数；连续两次有效不含1537才播一次arm_emergency_stop_released，再次急停可再播。
+7. 普通报警与1537同时出现仍播急停；普通报警数值不会额外产生通用报警语音。底盘0x5442及解除继续各播一次。
+
+三、现场验收
+在现场确认可执行巡检的条件下下发正常任务，观察EnableRobot在任务开始、DisableRobot在任务结束出现；ServoJ的res=2不再立即结束任务，保留5.5秒等待。
+不把忽略res数值等同于运动成功或到位保证；实际非零错误也不再由此数值判断拦截。服务连接异常仍退出并尽力下使能。
+本次隔离验证不调用真实机械臂或底盘、不播放现场扬声器；测试脚本完成后删除。源码改动需重启对应节点后才生效。
+
+四、本批隔离验证记录
+28项检查通过：覆盖ServoJ多种res回执及5.5秒等待、服务异常、正常/异常任务使能与下使能顺序、使能失败及回执丢失收尾、下使能失败、笛卡尔失败判定、通用报警静默、机械臂1537急停/解除/重复/未知样本及底盘急停回归、配置和语法检查。
+使用实际方法提取与假服务在内存执行；未启动ROS节点、未控制硬件、未播放扬声器。临时验证脚本完成后删除，仓库不新增测试文件。
+
+================================================================
+2026-11-26 07 CSV白光与逐动作语音验收
+================================================================
+一、加载与接口
+源码目录：/home/shansu/moma_test_http_ws/src/moma-patrol-system。
+先在机器人空闲、无任务时构建/加载moma_light消息及patrol依赖，source本工作空间devel/setup.bash。
+完整start_all.sh增加light窗口；若仅加载本批，启动moma_light light.launch并重启patrol及audio_announce。本次不自动重启生产节点、不调用真实光源、机械臂或底盘、不自动播放扬声器。
+不得同时运行teleop_joy_ctrl旧light_serial_controller_node；其launch须传start_light_controller:=false。本批不改变遥控、导航、定位、检测、上传服务。
+接口/light/set_brightness：moma_light/SetBrightness，color=white，value=CSV整数；/light/set_power：moma_light/SetPower，color=white，on=value>0；响应均success/message。
+默认light_adjust_timeout=3秒为每项点全部重试总预算，light_max_attempts=3，服务上线等待0.3秒，light_settle_seconds=0.3秒。最多一个调光请求在途，无期限服务卡住也不无限等待或堆积线程。
+
+二、CSV与正常拍照
+1. HXD3C.csv按表头light_white_brightness读取，正式47项点/TEMP72项点；亮度30有9项、50有30项、70有4项、20有4项。最后列light_white_on为FALSE不阻止白光开启。
+2. 调换亮度列位置后仍按名称读取；缺列、重复列、空值、负数、256、非整数均只告警、保持当前亮度并继续，不因此清空任务或改变expected。
+3. 每个正式项点先执行原导航与机械臂运动/等待，再调白光；相同亮度也每次下发。正值先设置亮度再开white；0设置亮度0并关闭white；不操作RGB。
+4. 成功后等待0.3秒，拒绝稳定边界之前收到的缓存帧，以及边界后收到但有效header在边界之前的旧帧。THICKNESS彩色/深度都需满足；其他类型不等待旧深度。原时间戳无效回退规则保留。
+5. _capture.json含white_light.success/requested_brightness/attempts/message/point_id；图片timestamp仍采集时间，不增加或更改HTTP业务字段。
+
+三、所有调光失败均不拦截拍照上传
+1. 假服务缺失、success=false、异常、串口无回应、只调亮成功但开灯失败、服务调用挂起：最多尝试3次，达到总预算或明确失败后继续保存图片、POST /detect和持久上传，不抛调光异常中断任务。
+2. 失败时不新增调光后的取图门槛；仍按原3秒新鲜度/缺图超时处理，不伪造图像或检测成功。成功调光后的相机断流仍按原取图失败处理。
+3. 首次失败后后续项点继续；前RPC未返回时后续调光立即跳过，不堆积旧亮度。已在设备执行的超时请求不能撤回；返回后取消标记阻止后续开灯/重试。
+4. 任务正常/异常finally先下使能，再尽力关white；关灯最多等1秒，仍失败只记日志，不影响原收尾。正在途旧调光存在时只挂一个串行关灯，不另起并发串口调用。
+
+四、每次机械臂运动播报
+1. 正式、TEMP、TEMP_NO_MOVE_BASE项点，只要调用send_arm_request，都在运动服务请求前发布arm_working；关节和笛卡尔模式均覆盖。纯底盘段没有机械臂指令就不额外播。
+2. 不同运动使用不同动作UUID；同一事件重发仍只入队一次。音频沿用arm_working.mp3；不是根据RobotMode或RobotStatus推断。
+3. 播报器不在线、事件发布异常、MP3缺失或播放失败时，机械臂运动、5.5秒等待、拍照和上传照常；不等待语音ACK/播放完成。FIFO积压可能造成提示延迟。
+4. ServoJ res=2等数值继续不拦截；使能/下使能及原通信异常处理保持。1537急停、两次有效正常后解除与底盘急停均保留；普通报警语音仍关闭。不修改dobot包。
+
+五、隔离验证与清理
+隔离使用假光源/机械臂/播放服务、模拟图像和本机HTTP，不操作生产硬件或访问管控中心。测试结果补在本节后；临时测试脚本、模拟服务、独立Master完成后清理，仓库不保留测试代码，不提交Git。
+
+本批结果：66项检查通过；独立ROS Master端口35869，共11次实际multipart请求发往本机假HTTP。验证真实CSV解析、实际图像回调/保存、调光缺失/拒绝/挂起/异常后继续发图、THICKNESS双图、完整巡检循环含TEMP、逐运动事件及播报去重、1537急停/解除与通用报警静默。
+未控制真实光源/机械臂/底盘、未播放扬声器、未访问管控中心；不替代现场完整验收。独立Master已停止；临时测试目录、模拟图片/CSV、ROS日志及测试脚本完成后删除，仅保留验证记录。Git HEAD和暂存区保持原样。

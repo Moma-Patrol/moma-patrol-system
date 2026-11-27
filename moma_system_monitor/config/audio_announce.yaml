@@ -1,0 +1,60 @@
+# audio_announce uses the single-play service and queues state changes until
+# the current announcement has finished.
+stage_files:
+  environment: startup_environment.mp3
+  sensors: startup_sensors.mp3
+  localization: startup_localization.mp3
+  base_driver: startup_base_driver.mp3
+  navigation_robot: startup_navigation_robot.mp3
+  application: startup_application.mp3
+  patrol: startup_patrol.mp3
+ready_file: startup_complete.mp3
+failed_file: startup_failed.mp3
+
+# 已有信号触发的单次播报。传感器刚启动时先等待首批消息。
+startup_grace_seconds: 5.0
+# BMS 正常持续发送电量。超过此间隔视为数据中断，重新计算连续低电量时间。
+battery_max_gap_seconds: 2.0
+# Continuous valid healthy samples required after a failure; unknown resets count.
+recovery_samples: 2
+playback_timeout_seconds: 120
+playback_retry_seconds: 1
+event_files:
+  realsense_failed: realsense_failed.mp3
+  livox_failed: livox_failed.mp3
+  livox_recovered: livox_recovered.mp3
+  mvs_failed: mvs_failed.mp3
+  localization_wait_initial_pose: localization_wait_initial_pose.mp3
+  localization_wait_match: localization_wait_match.mp3
+  localization_ready: localization_ready.mp3
+  localization_failed: localization_failed.mp3
+  localization_tf_failed: localization_tf_failed.mp3
+  base_driver_failed: base_driver_failed.mp3
+  # 仅保留急停及解除播报；机械臂其他错误码不触发语音。
+  # 底盘任一 Error_code 为 0x5442；机械臂有效报警码包含 1537。
+  base_emergency_stop: base_emergency_stop.mp3
+  arm_emergency_stop: arm_emergency_stop.mp3
+  battery_low: battery_low.mp3
+  base_driver_init_ready: base_driver_init_ready.mp3
+  base_driver_init_failed: base_driver_init_failed.mp3
+  # Every motion call triggers this event, independent of modes/alarm codes.
+  arm_working: arm_working.mp3
+  patrol_received: patrol_received.mp3
+  patrol_arrived: patrol_started.mp3
+  patrol_completed: patrol_completed.mp3
+  navigation_aborted: navigation_aborted.mp3
+  joy_connected: joy_connected.mp3
+  joy_failed: joy_failed.mp3
+  network_connected: network_connected.mp3
+  network_disconnected: network_disconnected.mp3
+  network_cached: network_cached.mp3
+  network_upload_resumed: network_upload_resumed.mp3
+  upload_completed: upload_completed.mp3
+  realsense_recovered: realsense_recovered.mp3
+  mvs_recovered: mvs_recovered.mp3
+  localization_tf_recovered: localization_tf_recovered.mp3
+  base_driver_recovered: base_driver_recovered.mp3
+  arm_emergency_stop_released: arm_emergency_stop_released.mp3
+  base_emergency_stop_released: base_emergency_stop_released.mp3
+  battery_recovered: battery_recovered.mp3
+  navigation_recovered: navigation_recovered.mp3

@@ -36,16 +36,18 @@ fi
 ROS_SETUP="unset LD_LIBRARY_PATH LD_PRELOAD && source '${WORKSPACE}/devel/setup.bash'"
 MVS_SETUP="${ROS_SETUP} && export LD_PRELOAD= && export LD_LIBRARY_PATH='${WORKSPACE}/devel/lib:/opt/ros/noetic/lib:/opt/ros/noetic/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/MVS/lib/64:/opt/MVS/lib/32:/usr/local/cuda/lib64'"
 MONITOR_CTL="${WORKSPACE}/devel/lib/moma_system_monitor/monitor_ctl.py"
+AUDIO_CONFIG="${PROJECT_DIR}/moma_system_monitor/config/audio.yaml"
+AUDIO_ANNOUNCE_CONFIG="${PROJECT_DIR}/moma_system_monitor/config/audio_announce.yaml"
 
 HTTP_BRIDGE_SCRIPT="${PROJECT_DIR}/ros_http_bridge/ros_http_bridge/http_bridge_node.py"
-DETECT_SCRIPT="${PROJECT_DIR}/detect/detect/detect.py"
+DETECT_HTTP_URL="${DETECT_HTTP_URL:-http://127.0.0.1:8080}"
 PATROL_SCRIPT="${PROJECT_DIR}/patrol/patrol/patrol.py"
 
 echo "Script directory: ${SCRIPT_DIR}"
 echo "ROS workspace:    ${WORKSPACE}"
 echo "Project directory: ${PROJECT_DIR}"
 
-for script in "${HTTP_BRIDGE_SCRIPT}" "${DETECT_SCRIPT}" "${PATROL_SCRIPT}"; do
+for script in "${HTTP_BRIDGE_SCRIPT}" "${PATROL_SCRIPT}"; do
   if [[ ! -f "${script}" ]]; then
     echo "Python script not found: ${script}" >&2
     exit 1
@@ -53,7 +55,7 @@ for script in "${HTTP_BRIDGE_SCRIPT}" "${DETECT_SCRIPT}" "${PATROL_SCRIPT}"; do
   chmod +x "${script}"
 done
 
-for required_file in "${WORKSPACE}/devel/setup.bash" "${MONITOR_CTL}"; do
+for required_file in "${WORKSPACE}/devel/setup.bash" "${MONITOR_CTL}" "${AUDIO_CONFIG}" "${AUDIO_ANNOUNCE_CONFIG}"; do
   if [[ ! -f "${required_file}" ]]; then
     echo "Required file not found: ${required_file}" >&2
     exit 1
@@ -97,6 +99,14 @@ tmux split-window -h -t "${SESSION}:monitor.0"
 tmux send-keys -t "${SESSION}:monitor.1" \
   "${ROS_SETUP} && python3 '${PROJECT_DIR}/moma_system_monitor/scripts/console_monitor.py'" C-m
 tmux select-layout -t "${SESSION}:monitor" tiled
+
+tmux new-window -t "${SESSION}" -n audio
+tmux send-keys -t "${SESSION}:audio.0" \
+  "${ROS_SETUP} && roslaunch robot_audio_player audio.launch config_file:='${AUDIO_CONFIG}'" C-m
+tmux split-window -h -t "${SESSION}:audio.0"
+tmux send-keys -t "${SESSION}:audio.1" \
+  "${ROS_SETUP} && rosrun moma_system_monitor audio_announce.py _config:='${AUDIO_ANNOUNCE_CONFIG}'" C-m
+tmux select-layout -t "${SESSION}:audio" tiled
 
 monitor_begin_stage environment
 monitor_wait_stage environment 30
@@ -144,14 +154,21 @@ tmux send-keys -t "${SESSION}:application.0" \
   "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && rosrun ros_http_bridge http_bridge_node.py" C-m
 tmux split-window -h -t "${SESSION}:application.0"
 tmux send-keys -t "${SESSION}:application.1" \
-  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && LD_PRELOAD="$SYSTEM_LIBFFI" rosrun detect detect.py" C-m
+  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}/detect_http' && export SKIP_REPORT_DATA='false' &&
+python -m uvicorn detect_http.app:app --host 0.0.0.0 --port 8080 --log-level warning" C-m
 tmux select-layout -t "${SESSION}:application" tiled
 monitor_wait_stage application 90
+
+# Optional light service; no light readiness gate is added to startup.
+# Do not also run teleop_joy_ctrl's light_serial_controller_node on /dev/light_port.
+tmux new-window -t "${SESSION}" -n light
+tmux send-keys -t "${SESSION}:light.0" \
+  "${ROS_SETUP} && roslaunch moma_light light.launch" C-m
 
 monitor_begin_stage patrol
 tmux new-window -t "${SESSION}" -n patrol
 tmux send-keys -t "${SESSION}:patrol.0" \
-  "${ROS_SETUP} && source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && cd '${PROJECT_DIR}' && roslaunch patrol patrol.launch" C-m
+  "${ROS_SETUP} && conda deactivate && cd '${PROJECT_DIR}' && roslaunch patrol patrol.launch" C-m
 monitor_wait_stage patrol 60
 
 monitor_begin_stage complete
