@@ -3,6 +3,13 @@
 from dataclasses import dataclass, field
 
 
+# 启动播报和遥控检测共用 health.yaml 的默认阶段顺序。
+STAGES = (
+    "environment", "base_driver", "sensors", "localization",
+    "navigation_robot", "application", "patrol", "complete",
+)
+
+
 @dataclass(frozen=True)
 class StageDefinition:
     stage_id: str

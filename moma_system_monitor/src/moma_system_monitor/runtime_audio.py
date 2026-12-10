@@ -4,6 +4,8 @@ import subprocess
 import time
 import uuid
 
+from .startup import STAGES
+
 
 def network_connected(interface, required_ssid="JXXT", runner=subprocess.run):
     """Require the exact active Wi-Fi SSID, a connected device and valid IPv4."""
@@ -82,10 +84,8 @@ class RuntimeAudio:
             self.joy_state = None
             self.last_joy = None
             return
-        stages = ("environment", "sensors", "localization", "base_driver",
-                  "navigation_robot", "application", "patrol", "complete")
         base_ready = ((stage_id == "base_driver" and status in (3, 4))
-                      or (stage_id in stages and stages.index(stage_id) > stages.index("base_driver")))
+                      or (stage_id in STAGES and STAGES.index(stage_id) > STAGES.index("base_driver")))
         if base_ready and self.joy_monitor_started_at is None:
             self.joy_monitor_started_at = self.clock()
             if self.last_joy is not None and 0 <= self.clock() - self.last_joy <= self.joy_timeout:

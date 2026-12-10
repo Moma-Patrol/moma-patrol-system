@@ -5,6 +5,10 @@ stages:
     name: 环境检查
     timeout_sec: 30.0
     components: [ros_master]
+  - id: base_driver
+    name: 移动底盘就绪检查
+    timeout_sec: 30
+    components: [base_driver]
   - id: sensors
     name: 传感器启动
     timeout_sec: 30
@@ -13,10 +17,6 @@ stages:
     name: 定位系统启动
     timeout_sec: 60
     components: [fast_lio, global_localization, localization_tf, initial_pose, localization_result]
-  - id: base_driver
-    name: 移动底盘启动
-    timeout_sec: 30
-    components: [base_driver]
   - id: navigation_robot
     name: 导航与机械臂启动
     timeout_sec: 30

@@ -14,7 +14,8 @@ from moma_system_monitor.audio_logic import (
     RecoveryEdges, parse_robot_alarm_ids, parse_travel_error_codes, select_audio,
 )
 from robot_audio_player.srv import GetAudioStatus, PlayOnce
-from std_msgs.msg import Int32, String
+from moma_system_monitor.startup import STAGES
+from std_msgs.msg import Empty, Int32, String
 
 
 PATROL_EVENTS = {
@@ -22,12 +23,6 @@ PATROL_EVENTS = {
     "navigation_recovered", "joy_connected", "joy_failed", "network_connected",
     "network_disconnected", "network_cached", "network_upload_resumed", "upload_completed",
 }
-
-# 前一阶段就绪后才启动下一阶段，阶段序号也用于播报器中途重启时恢复判断。
-STAGES = (
-    "environment", "sensors", "localization", "base_driver",
-    "navigation_robot", "application", "patrol", "complete",
-)
 
 # 复用 monitor 的结构化检查结果。深度相机检查彩色与深度数据。
 FAULT_RULES = {
@@ -53,6 +48,25 @@ FAULT_RULES = {
 }
 
 
+# ComponentHealth groups several ROS nodes in one message. Track each node separately.
+NODE_FAULT_RULES = {
+    "fast_lio": ("localization", {"/laserMapping": "laser_mapping_node_failed"}),
+    "global_localization": ("localization", {
+        "/global_localization": "global_localization_node_failed",
+        "/transform_fusion": "transform_fusion_node_failed",
+    }),
+    "navigation": ("navigation_robot", {
+        "/move_base": "move_base_node_failed",
+        "/project_body_to_map_2d": "project_body_to_map_2d_node_failed",
+    }),
+    "http_bridge": ("application", {
+        "/http_ros_flask_node": "http_ros_flask_node_failed",
+        "/http_ros_worker_node": "http_ros_worker_node_failed",
+    }),
+    "patrol_dependencies": ("patrol", {"/patrol_node": "patrol_node_failed"}),
+}
+
+
 class AudioAnnouncer:
     def __init__(self):
         config_path = rospy.get_param("~config", "")
@@ -64,6 +78,12 @@ class AudioAnnouncer:
         self.startup_grace = float(self.config.get("startup_grace_seconds", 5.0))
         self.battery_max_gap = float(self.config.get("battery_max_gap_seconds", 2.0))
         samples = self.config.get('recovery_samples', 2)
+        self.node_audio = {
+            node: RecoveryEdges(event, None, samples)
+            for _, nodes in NODE_FAULT_RULES.values()
+            for node, event in nodes.items()
+        }
+        self._node_grace_until = {}
         self.fault_audio = {
             name: RecoveryEdges(event, event.replace('_failed', '_recovered'), samples)
             for name, (_stage, event, _checks) in FAULT_RULES.items()
@@ -99,8 +119,9 @@ class AudioAnnouncer:
         self.play_once = rospy.ServiceProxy("/audio/play_once", PlayOnce)
         self.audio_status = rospy.ServiceProxy("/audio/status", GetAudioStatus)
         self.event_ack_pub = rospy.Publisher("/moma_system/audio_event_ack", String, queue_size=30)
+        self.startup_ready_pub = rospy.Publisher("~startup_ready", Empty, queue_size=1, latch=True)
         self.subscriptions = [
-            rospy.Subscriber("/moma_system/startup_state", StartupState, self._startup_callback, queue_size=1),
+            rospy.Subscriber("/moma_system/startup_state", StartupState, self._startup_callback, queue_size=10),
             rospy.Subscriber("/moma_system/component_health", ComponentHealth, self._component_callback, queue_size=30),
             rospy.Subscriber("/battery", Int32, self._battery_callback, queue_size=10),
             rospy.Subscriber("/travel/error_code", String, self._travel_error_callback, queue_size=10),
@@ -133,6 +154,9 @@ class AudioAnnouncer:
             ) != (previous.stage_id, previous.stage_started_at):
                 self._stage_since = time.monotonic()
                 if message.stage_id == "environment":
+                    self._node_grace_until.clear()
+                    for edges in self.node_audio.values():
+                        edges.reset()
                     self._base_ready = False
                     self._localization_ready = False
                     self._startup_announced.clear()
@@ -141,7 +165,10 @@ class AudioAnnouncer:
                     self._last_key = None
                 if message.stage_id == 'localization':
                     self._localization_ready = False
+                self._node_grace_until[message.stage_id] = self._stage_since + self.startup_grace
             self._stage = message
+            if previous is None:
+                self.startup_ready_pub.publish(Empty())
             stage_id, status = message.stage_id, message.status
             ready = status in (StartupState.READY, StartupState.HEALTHY)
             failed = status == StartupState.FAILED
@@ -180,9 +207,30 @@ class AudioAnnouncer:
             self._startup_announced.add(event)
             self._emit(event, ("startup", event))
 
+    def _check_node_audio(self, name, checks):
+        stage, nodes = NODE_FAULT_RULES[name]
+        with self._condition:
+            if self._stage is None or self._stage.stage_id not in STAGES:
+                return
+            if STAGES.index(self._stage.stage_id) < STAGES.index(stage):
+                return
+            # A noncritical stage can advance before its nodes have registered.
+            if time.monotonic() < self._node_grace_until.get(stage, 0.0):
+                return
+            for node in nodes:
+                edges = self.node_audio[node]
+                if "ros_master:unavailable" in checks:
+                    edges.observe(None)
+                    continue
+                event = edges.observe("node:{}:missing".format(node) in checks)
+                if event:
+                    self._emit(event, ("node", node, time.monotonic_ns()))
+
     def _component_callback(self, message):
         name = message.name
         checks = set(message.failed_checks)
+        if name in NODE_FAULT_RULES:
+            self._check_node_audio(name, checks)
         if name == 'robot':
             # Only arm emergency-stop announcements remain; ignore other alarm IDs.
             alarm_ids = parse_robot_alarm_ids(checks)

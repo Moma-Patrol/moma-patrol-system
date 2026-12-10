@@ -2,6 +2,23 @@
 
 负责分阶段初始化、组件健康检查，以及状态变化和巡检业务事件的语音。完整启动使用父仓库start_all.sh；请在机器人空闲时重新初始化以加载本批修改。只重启播报器不能替换仍在运行的旧patrol/monitor。
 
+## 停止机器人程序
+
+在 tmux 的 monitor 仪表盘按 `S`，再按 `Y` 确认，按 `N` 取消。`Q` 只关闭仪表盘。也可以在已加载工作区环境的终端执行：
+
+```bash
+rosrun moma_system_monitor stop_system.sh
+journalctl --user -u moma-stop-robot -n 30
+```
+
+两个入口都由同一用户的 systemd 服务执行 Bash 清理，终端命令会等待并返回清理结果。默认会话为 `robot`，自定义启动时请使用相同的 `SESSION`。安装空间运行时用 `MOMA_PROJECT_DIR` 指向包含 `start_all.sh` 的源码项目目录。清理范围是匹配的启动脚本、目标 tmux 会话和收集到的子进程。单独运行的 ROS Master 和已经脱离这些进程树的节点不在此范围内。
+
+## 整机启动顺序
+
+定位配准阈值统一配置在 `config/localization.yaml` 的 `fitness_threshold`，当前值为 `0.93`。`moma_localize.launch` 和 `global_localization.launch` 都会加载该配置至 `/moma_system/localization`。定位节点启动时读取并打印阈值，匹配分数严格大于阈值后才接受配准结果。修改配置后需重启定位节点，可用 `rosparam get /moma_system/localization/fitness_threshold` 查询加载值。monitor 继续根据定位消息检查就绪状态。
+
+`start_all.sh` 首批启动 monitor 和底盘驱动（含原配遥控）。monitor 的 roslaunch 可启动 ROS Master，底盘使用 `roslaunch --wait` 等待同一个 Master。语音播报器收到首条启动状态后，脚本依次检查环境和底盘。底盘就绪由 `/odom` 判断，就绪或超时均有对应播报。随后启动巡检传感器、定位、导航与机械臂、应用服务、光源和巡检。手柄状态从底盘就绪后单独监测。
+
 ## 当前组件边界（2026-11-26）
 
 机械臂仅保留 `/dobot_v4_bringup/srv/GetErrorID` 只读查询。仅res=0有效；非零回执、调用异常、尚无数据或超过3秒未更新都不是报警解除。过滤0码后，1537为机械臂急停，其他非零码为通用报警。monitor不查询RobotMode，不订阅RobotStatus/arm_task_state，不管理使能、任务阶段或下使能重试；patrol在任务开始/结束直接调用EnableRobot/DisableRobot。机械臂健康只代表本范围内报警查询有效且无报警，不代表已使能。
@@ -34,6 +51,10 @@ network_connected/disconnected/cached/upload_resumed音频统一使用“生产�
 巡检接收/到点/主流程完成、图片全部上传为独立业务事件，不强行配成故障恢复。upload_completed不等于管控中心completed成功。后台上传持久化及完成上报逻辑未改。
 
 ## 播放、去重和验证
+
+定位、导航、管控通信和巡检节点从 ROS Master 的注册列表中消失时，播报器按节点名称播放掉线提示。覆盖 `/laserMapping`、`/global_localization`、`/transform_fusion`、`/move_base`、`/project_body_to_map_2d`、`/http_ros_flask_node`、`/http_ros_worker_node` 和 `/patrol_node`。
+
+每个节点从所属启动阶段开始享有 `startup_grace_seconds`（默认 5 秒）的注册时间。随后首次发现缺失时播一次，连续 `recovery_samples` 次（默认 2 次）确认重新注册后，再次掉线可重新播报。Master 查询失败时暂停节点判断，并中断连续恢复计数。事件对应的 MP3 在 `config/audio_announce.yaml` 的 `event_files` 中配置。
 
 FIFO串行播放；同一event_id只入队一次，重发仍ACK。ACK表示播报器收到/去重，不表示声音成功。FINISHED才算单段播放完成，FAILED/STOPPED/未知任务均视为失败，最多重播一次；播放器暂不可用可等待，但每条公告默认120秒期限，避免单条永久阻塞队列。服务RPC本身没有硬超时保证。故障与恢复按入队顺序播放，排队期间可能已发生状态变化；队列和去重历史仍在内存，未增加持久化或急停抢占。
 

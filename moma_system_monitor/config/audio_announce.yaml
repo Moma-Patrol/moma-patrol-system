@@ -20,6 +20,14 @@ recovery_samples: 2
 playback_timeout_seconds: 120
 playback_retry_seconds: 1
 event_files:
+  laser_mapping_node_failed: laser_mapping_node_failed.mp3
+  global_localization_node_failed: global_localization_node_failed.mp3
+  transform_fusion_node_failed: transform_fusion_node_failed.mp3
+  move_base_node_failed: move_base_node_failed.mp3
+  project_body_to_map_2d_node_failed: project_body_to_map_2d_node_failed.mp3
+  http_ros_flask_node_failed: http_ros_flask_node_failed.mp3
+  http_ros_worker_node_failed: http_ros_worker_node_failed.mp3
+  patrol_node_failed: patrol_node_failed.mp3
   realsense_failed: realsense_failed.mp3
   livox_failed: livox_failed.mp3
   livox_recovered: livox_recovered.mp3
