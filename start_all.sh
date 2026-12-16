@@ -201,6 +201,13 @@ tmux send-keys -t "${SESSION}:base_driver.0" \
   "${ROS_SETUP} && export PATH="${WORKSPACE}/devel/bin:/opt/ros/noetic/bin:/usr/bin:/bin:/usr/sbin:/sbin" && roslaunch robot_driver diff_driver.launch --screen 2>&1 | tee '${BASE_DRIVER_LOG}'" C-m
 monitor_wait_stage base_driver 60
 
+# Reuse the system Joy input and velocity mux. The original speed node is disabled in robot_driver.
+tmux new-window -t "${SESSION}" -n teleop
+tmux send-keys -t "${SESSION}:teleop.0" \
+  "${ROS_SETUP} && roslaunch teleop_joy_ctrl teleop_joy_ctrl.launch --screen \
+  cmd_vel_topic:=/joy_teleop/cmd_vel start_takeover_mux:=false \
+  restore_system_teleop_on_shutdown:=false" C-m
+
 monitor_begin_stage sensors
 tmux new-window -t "${SESSION}" -n sensors
 tmux send-keys -t "${SESSION}:sensors.0" \
