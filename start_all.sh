@@ -211,7 +211,7 @@ tmux send-keys -t "${SESSION}:teleop.0" \
 monitor_begin_stage sensors
 tmux new-window -t "${SESSION}" -n sensors
 tmux send-keys -t "${SESSION}:sensors.0" \
-  "${ROS_SETUP} && roslaunch realsense2_camera rs_camera.launch" C-m
+  "${ROS_SETUP} && roslaunch realsense2_camera rs_camera.launch align_depth:=true" C-m
 tmux split-window -h -t "${SESSION}:sensors.0"
 tmux send-keys -t "${SESSION}:sensors.1" \
   "${ROS_SETUP} && roslaunch livox_ros_driver2 msg_MID360.launch" C-m
