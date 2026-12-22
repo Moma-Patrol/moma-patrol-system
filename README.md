@@ -2,77 +2,229 @@
 
 广州机车巡检系统工作空间。
 
-本仓库只将各功能包作为 Git submodule 纳入管理。
+本仓库只将各功能包作为 Git submodule 纳入管理。主仓库维护子模块引用、整车启动脚本和公共说明。
 
 所有使用但**不会修改**的第三方软件包（例如硬件驱动）应放置在 `3rd/` 目录下。
 
-建议将本仓库放置在 ROS 工作空间的 `src/` 目录中：
+## 子模块分支自动切换
 
-克隆主仓库，并同时初始化所有 Git 子模块：
+克隆并初始化子模块后，在主仓库根目录执行一次：
 
 ```bash
-git clone --recurse-submodules git@github.com:Moma-Patrol/moma-patrol-system.git
+sh .githooks/install.sh
+# 首次按当前 .gitmodules 同步各仓库的分支
+sh .githooks/post-checkout HEAD HEAD 1
 ```
 
-进入 ROS 工作空间源码目录：
+以后使用普通的 `git switch <分支>`，hook 会读取切换后的 `.gitmodules`，
+将其中配置了 `branch` 的仓库切换到对应分支；没有配置的跳过。
+`branch = .` 表示跟随主仓库同名分支。这里只处理本层配置，不递归处理嵌套子模块。
+不需要添加 `--recurse-submodules`，避免同时按主仓库记录的提交检出子模块。
+
+hook 不自动拉取或更新分支。本地目标分支不存在时，会从已有的 `origin/<分支>`
+创建跟踪分支；远程引用缺失时，请在对应仓库执行 `git fetch origin`，再重新同步。
+尚未初始化的仓库会报错跳过。未提交的修改阻止切换时不会强制覆盖；
+此时主仓库及部分子模块可能已切换成功，需要查看报错后重新同步。
+
+请将 `.gitmodules` 和 `.githooks/` 一起提交，并确保需要使用此规则的各主仓库分支都有这些文件。
+Git 不会在 clone 后自动安装 hook，每位使用者需要执行一次上述安装命令。
+按分支切换可能使子模块提交不同于主仓库记录的提交，因此 `git status` 中可能显示子模块已修改。
+
+## 克隆、依赖与编译
+
+建议将本仓库放置在 ROS 工作空间的 `src/` 目录中。以下以 `~/moma_github_ws` 为例；
+克隆地址采用当前主仓库的 Moma-Patrol 组织地址。
 
 ```bash
+# 准备 ROS 工作空间源码目录
+mkdir -p ~/moma_github_ws/src
+cd ~/moma_github_ws/src
+
+# 克隆主仓库并初始化所有子模块；模型统一通过后面的下载脚本获取
+GIT_LFS_SKIP_SMUDGE=1 git clone --recurse-submodules \
+  https://github.com/Moma-Patrol/moma-patrol-system.git
+
+# 进入主仓库，安装并首次执行分支同步 hook
 cd moma-patrol-system
-```
+sh .githooks/install.sh
+sh .githooks/post-checkout HEAD HEAD 1
 
-加载 ROS 1 Noetic 环境：
-
-```bash
+# 返回 ROS 工作空间根目录：rosdep 与 catkin_make 均在这里执行
+cd ../..
 source /opt/ros/noetic/setup.bash
-```
 
-更新 rosdep 依赖索引：
-
-```bash
+# 更新索引并安装工作空间依赖
 rosdep update
-```
+rosdep install \
+  --from-paths src \
+  --ignore-src \
+  --rosdistro noetic \
+  -r -y
 
-安装工作区依赖：
+# 编译 ROS 1 工作空间
+catkin_make \
+  -j$(nproc) \
+  -l$(nproc) \
+  --cmake-args -DROS_EDITION=ROS1
 
-```bash
-rosdep install --from-paths src --ignore-src --rosdistro noetic -r -y
-```
-
-使用全部 CPU 并行编译，并指定 ROS 1：
-
-```bash
-catkin_make -j$(nproc) -l$(nproc) --cmake-args -DROS_EDITION=ROS1
-```
-
-加载当前工作空间环境：
-
-```bash
+# 加载当前工作空间环境
 source devel/setup.bash
 ```
 
-安装 Git LFS：
+> [!TIP]
+> 如果克隆时没有初始化子模块，在主仓库根目录执行：
+>
+> ```bash
+> git pull
+> GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --recursive
+> sh .githooks/post-checkout HEAD HEAD 1
+> ```
+>
+> `git submodule update` 用于检出主仓库记录的提交；最后一条命令重新应用当前分支的 hook 规则。
+
+## 检测模型下载
+
+当前检测服务为 `detect_http`。使用其中的下载脚本准备模型与车型模板。
 
 ```bash
-sudo apt install -y git-lfs
+cd ~/moma_github_ws/src/moma-patrol-system/detect_http
+
+# 使用整车检测服务对应的 Python 环境
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate detection
+
+# 确认该环境已配置适合设备的推理依赖；补齐模型下载依赖
+python -m pip install -U modelscope
+
+# 只下载模型与车型模板，不启动 HTTP 服务
+python models/download_models.py
 ```
 
-初始化 Git LFS：
+- 脚本从 ModelScope 的 `Moma-Patrol/models` 补齐 `models/`，已有完整文件会跳过。
+- 下载所用环境应与整车启动的 `CONDA_ENV` 一致，默认是 `detection`。
+- 下载完成后，由 `start_all.sh` 启动检测服务。
+- 独立联调需要下载后立即启动时，可运行 `python models/download_models.py --start`。
+- 新环境的完整依赖和部署说明见 [detect_http/README.md](detect_http/README.md)。
+
+## 整车启动与点云融合
 
 ```bash
-git lfs install
+cd ~/moma_github_ws/src/moma-patrol-system
+bash start_all.sh
+
+# 查看各阶段与节点日志
+tmux attach -t robot
 ```
 
-进入 detect 包：
+- `start_all.sh` 按监控阶段依次启动底盘、传感器、定位、导航、应用和巡检。
+- 底盘驱动启动左、前、右三个 RoboSense 雷达，传感器阶段启动 MID360。
+- 定位阶段新增独立的 `pointcloud_fusion` tmux 窗口，启动正式融合入口。
+- 定位入口设置 `publish_scan:=false`，由融合入口统一输出 `/scan`。
+- 等待 `/pointcloud_fused` 和 `/scan` 收到数据后才启动导航，等待失败则中止本轮后续启动。
+- 机器人模型已经发布雷达 TF，整车启动传入 `broadcast_tf:=false`，避免重复发布。
+- 正式运行保持 `enable_filter:=false`，旁路距离、地面和内外边界过滤。
+- 机体区域剔除由独立的 `enable_self_filter` 控制，默认开启，在 `mid_laser_link` 坐标系中处理四路点云。
+- 三组外参需按当前车辆标定并核对，整车入口使用 `extrinsics_ready:=true`。
+
+```mermaid
+flowchart LR
+    MID["MID360 CustomMsg<br/>/livox/lidar"] --> CONV["转换为 PointCloud2<br/>mid_laser_link"]
+    CONV --> FUSION["四路同步与外参变换"]
+    RS["左 / 前 / 右 RoboSense"] --> FUSION
+    FUSION --> BOX["机体盒子剔除<br/>MID360 坐标系"]
+    BOX --> CLOUD["/pointcloud_fused"]
+    CLOUD --> SCAN["点云转扫描<br/>/scan"]
+    SCAN --> NAV["导航"]
+```
+
+机体盒子剔除同时满足以下严格不等式的点，边界上的点保留：
+
+| 轴 | 剔除范围，单位 m |
+|---|---|
+| X | −1.0 < X < 0.1 |
+| Y | −0.5 < Y < 0.5 |
+| Z | −0.5 < Z < 2.0 |
+
+边界在 `pointcloud_fusion/config/fusion.yaml` 的 `self_filter_bounds` 中配置。
+开启在线调参时，可通过 rqt 的 `/pointcloud_fusion/self_filter_bounds` 调整。
+详见 [pointcloud_fusion/README.md](pointcloud_fusion/README.md)。
+
+## Git 命令说明
+
+以下命令默认在主仓库根目录执行。
+以 `battery` 为例，其仓库地址为 `https://github.com/Lucid-A/lebang_battery_driver.git`。
+
+> [!IMPORTANT]
+> 提交信息遵循 [Conventional Commits 规范](https://www.conventionalcommits.org/en/v1.0.0/)。
+> 子模块内的修改先在子仓库提交，再在主仓库提交更新后的子模块引用。
+
+> [!IMPORTANT]
+> 提交后请按团队流程使用 `git push` 推送到远程仓库，先推子仓库，再推主仓库。
+> 推送前同步对应分支并解决冲突；不要覆盖其他人的修改。
+
+### 添加 Submodule
 
 ```bash
-cd src/moma-patrol-system/detect
+git submodule add https://github.com/Lucid-A/lebang_battery_driver.git battery
+git add battery .gitmodules
+git commit -m "chore(battery): add battery driver submodule"
 ```
 
-下载大模型文件：
+> [!TIP]
+> 远程仓库名称为 `lebang_battery_driver`，在本工作空间可以命名为 `battery`。
+> 无需修改的第三方包应最终放在 `3rd/` 下。
+
+### 移动 Submodule
 
 ```bash
-git lfs pull
+git mv battery 3rd/battery
+git add 3rd/battery .gitmodules
+git commit -m "chore(battery): move battery to 3rd/battery"
 ```
+
+### 更新 Submodule 到指定版本
+
+```bash
+git -C 3rd/battery fetch
+git -C 3rd/battery checkout <commit-hash>
+git add 3rd/battery
+git commit -m "chore(battery): update battery to <short-hash>"
+```
+
+> [!NOTE]
+> 只更新子模块提交时，无需再次执行 `git add .gitmodules`。
+
+> [!TIP]
+> 可以使用 `git submodule update --remote` 按子模块配置的分支更新远程版本。
+> 该命令会改变子模块当前检出的提交，执行前确认本地修改已经处理。
+
+### 删除 Submodule
+
+```bash
+git submodule deinit -f 3rd/battery # 删除本地工作空间中的注册信息和文件
+git rm -f 3rd/battery               # 删除父仓库中的 submodule 引用
+rm -rf .git/modules/3rd/battery     # 删除已删除 submodule 的本地缓存
+git commit -m "chore: remove battery submodule"
+```
+
+## 各功能包的 README
+
+### 机器人厂商提供
+
+- [电池信息发布节点](https://github.com/Lucid-A/lebang_battery_driver/blob/6e3a86be3d8b97b30107e738b974ca5d68297a82/readme.md)
+
+### 传感器驱动
+
+- [Livox MID360 驱动](https://github.com/Lucid-A/livox_ros_driver2/blob/Guangtie/README.md)
+
+### 自研功能包
+
+- [四雷达标定与点云融合](pointcloud_fusion/README.md)
+- [检测 HTTP 服务与模型下载](detect_http/README.md)
+- [巡检流程](patrol/README.md)
+- [HTTP 上报桥接](ros_http_bridge/README.md)
+- [系统监控](moma_system_monitor/README.md)
+- [导航](moma_nav/README.md)
 
 ## 当前单机巡检与上报链路
 
