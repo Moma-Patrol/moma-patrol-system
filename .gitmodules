@@ -65,3 +65,6 @@
 [submodule "robot_audio_player"]
 	path = robot_audio_player
 	url = git@github.com:Moma-Patrol/robot_audio_player.git
+[submodule "pointcloud_fusion"]
+	path = pointcloud_fusion
+	url = https://github.com/Moma-Patrol/pointcloud_fusion.git
