@@ -224,20 +224,20 @@ monitor_wait_stage sensors 90
 monitor_begin_stage localization
 tmux new-window -t "${SESSION}" -n localization
 tmux send-keys -t "${SESSION}:localization.0" \
-  "${MVS_SETUP} && roslaunch lm_bringup moma_localize.launch publish_scan:=false" C-m
+  "${MVS_SETUP} && roslaunch lm_bringup moma_localize.launch publish_scan:=true" C-m
 tmux select-layout -t "${SESSION}:localization" tiled
 
-# The base driver already starts all three RoboSense lidars and their URDF TF.
-# Fusion owns /scan; keep the production filtering bypass and avoid duplicate TF.
-tmux new-window -t "${SESSION}" -n pointcloud_fusion
-tmux send-keys -t "${SESSION}:pointcloud_fusion.0" \
-  "${ROS_SETUP} && roslaunch pointcloud_fusion fusion.launch extrinsics_ready:=true broadcast_tf:=false enable_filter:=false publish_scan:=true scan_topic:=/scan" C-m
+# # The base driver already starts all three RoboSense lidars and their URDF TF.
+# # Fusion owns /scan; keep the production filtering bypass and avoid duplicate TF.
+# tmux new-window -t "${SESSION}" -n pointcloud_fusion
+# tmux send-keys -t "${SESSION}:pointcloud_fusion.0" \
+#   "${ROS_SETUP} && roslaunch pointcloud_fusion fusion.launch extrinsics_ready:=true broadcast_tf:=false enable_filter:=false publish_scan:=true scan_topic:=/scan" C-m
 monitor_wait_stage localization 120
 
-# Require live fusion and scan messages before opening navigation.
-echo "[startup] wait fused pointcloud and /scan (timeout 45s)"
-timeout --foreground 45s bash -lc \
-  "${ROS_SETUP} && python3 -c \"import rospy; from sensor_msgs.msg import PointCloud2, LaserScan; rospy.init_node('moma_startup_wait_fusion', anonymous=True, disable_signals=True); rospy.wait_for_message('/pointcloud_fused', PointCloud2, timeout=20.0); rospy.wait_for_message('/scan', LaserScan, timeout=20.0); print('[startup] pointcloud fusion and /scan ready')\""
+# # Require live fusion and scan messages before opening navigation.
+# echo "[startup] wait fused pointcloud and /scan (timeout 45s)"
+# timeout --foreground 45s bash -lc \
+#   "${ROS_SETUP} && python3 -c \"import rospy; from sensor_msgs.msg import PointCloud2, LaserScan; rospy.init_node('moma_startup_wait_fusion', anonymous=True, disable_signals=True); rospy.wait_for_message('/pointcloud_fused', PointCloud2, timeout=20.0); rospy.wait_for_message('/scan', LaserScan, timeout=20.0); print('[startup] pointcloud fusion and /scan ready')\""
 
 monitor_begin_stage navigation_robot
 tmux new-window -t "${SESSION}" -n navigation
