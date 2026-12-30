@@ -19,6 +19,8 @@ from std_msgs.msg import Empty, Int32, String
 
 
 PATROL_EVENTS = {
+    "mode_select", "mode_query_under", "mode_query_sizhou",
+    "mode_switch_under", "mode_switch_sizhou", "mode_failed",
     "patrol_received", "patrol_arrived", "patrol_completed", "navigation_aborted", "arm_working",
     "navigation_recovered", "joy_connected", "joy_failed", "network_connected",
     "network_disconnected", "network_cached", "network_upload_resumed", "upload_completed",
@@ -112,6 +114,7 @@ class AudioAnnouncer:
         self._low_battery_since = None
         self._low_battery_announced = False
         self._patrol_events_seen = OrderedDict()
+        self._mode_audio_enabled = False
 
         rospy.loginfo("Waiting for robot audio services")
         rospy.wait_for_service("/audio/play_once")
@@ -120,6 +123,7 @@ class AudioAnnouncer:
         self.audio_status = rospy.ServiceProxy("/audio/status", GetAudioStatus)
         self.event_ack_pub = rospy.Publisher("/moma_system/audio_event_ack", String, queue_size=30)
         self.startup_ready_pub = rospy.Publisher("~startup_ready", Empty, queue_size=1, latch=True)
+        self.waiting_pub = rospy.Publisher('/patrol/waiting_audio_done', String, queue_size=1, latch=True)
         self.subscriptions = [
             rospy.Subscriber("/moma_system/startup_state", StartupState, self._startup_callback, queue_size=10),
             rospy.Subscriber("/moma_system/component_health", ComponentHealth, self._component_callback, queue_size=30),
@@ -154,6 +158,7 @@ class AudioAnnouncer:
             ) != (previous.stage_id, previous.stage_started_at):
                 self._stage_since = time.monotonic()
                 if message.stage_id == "environment":
+                    self._cancel_mode_audio()
                     self._node_grace_until.clear()
                     for edges in self.node_audio.values():
                         edges.reset()
@@ -172,6 +177,8 @@ class AudioAnnouncer:
             stage_id, status = message.stage_id, message.status
             ready = status in (StartupState.READY, StartupState.HEALTHY)
             failed = status == StartupState.FAILED
+            if failed and (previous is None or previous.status != status):
+                self._cancel_mode_audio()
             specific_failure = ""
             if stage_id == "localization":
                 if ready:
@@ -322,8 +329,27 @@ class AudioAnnouncer:
             self._patrol_events_seen[event_id] = None
             if len(self._patrol_events_seen) > 256:
                 self._patrol_events_seen.popitem(last=False)
-            self._emit(event, ("patrol", event_id))
+            if event == 'patrol_received':
+                self._cancel_mode_audio()
+            kind = 'mode' if event.startswith('mode_') else 'patrol'
+            self._emit(event, (kind, event_id))
             self._ack_event(event_id)
+
+    def _cancel_mode_audio(self):
+        # 播放线程会跳过排队或等待重试的模式提示，保留任务与告警播报。
+        self._mode_audio_enabled = False
+        self.waiting_pub.publish(String(data=''))
+
+    def _after_playback(self, file_path, key):
+        # 两段原录音的末尾均有“等待任务下发”。以实际播放结束为准。
+        if key == ('complete', 'ready'):
+            run_id = 'startup'
+        elif key[0] == 'patrol' and file_path == self.event_files.get('patrol_completed'):
+            run_id = key[1].split(':', 1)[0]
+        else:
+            return
+        self._mode_audio_enabled = True
+        self.waiting_pub.publish(String(data=run_id))
 
     def _ack_event(self, event_id):
         publisher = getattr(self, "event_ack_pub", None)
@@ -355,6 +381,8 @@ class AudioAnnouncer:
             deadline = time.monotonic() + self.playback_timeout
             failures = 0
             while not self._shutting_down and not rospy.is_shutdown() and time.monotonic() < deadline:
+                if key[0] == 'mode' and not self._mode_audio_enabled:
+                    break
                 try:
                     played = self.play_once(file_path)
                     if not played.accepted:
@@ -362,6 +390,7 @@ class AudioAnnouncer:
                         rospy.sleep(self.playback_retry_seconds)
                         continue
                     if self._wait_for_completion(played.task_id, deadline):
+                        self._after_playback(file_path, key)
                         break
                     failures += 1
                     if failures >= 2:

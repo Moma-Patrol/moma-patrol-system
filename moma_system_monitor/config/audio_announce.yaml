@@ -50,6 +50,12 @@ event_files:
   patrol_received: patrol_received.mp3
   patrol_arrived: patrol_started.mp3
   patrol_completed: patrol_completed.mp3
+  mode_select: mode_select.mp3
+  mode_query_under: mode_query_under.mp3
+  mode_query_sizhou: mode_query_sizhou.mp3
+  mode_switch_under: mode_switch_under.mp3
+  mode_switch_sizhou: mode_switch_sizhou.mp3
+  mode_failed: mode_failed.mp3
   navigation_aborted: navigation_aborted.mp3
   joy_connected: joy_connected.mp3
   joy_failed: joy_failed.mp3
